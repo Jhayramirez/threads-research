@@ -1,0 +1,559 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lead Scraper</title>
+<style>
+  :root {
+    --bg: #0b0d12; --surface: #12151c; --surface-2: #181c25; --border: #232836; --border-strong: #2f3646;
+    --text: #e7e9ee; --muted: #8b92a3; --faint: #5d6474;
+    --accent: #5b8cff; --accent-hover: #4a7af0; --accent-soft: rgba(91,140,255,.12);
+    --green: #3fcf8e; --green-soft: rgba(63,207,142,.12);
+    --amber: #f5b544; --amber-soft: rgba(245,181,68,.12);
+    --red: #f2555a; --red-soft: rgba(242,85,90,.12);
+    --radius: 12px; --sidebar: 232px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 14px/1.5 Inter, -apple-system, "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); text-decoration: none; } a:hover { text-decoration: underline; }
+  [hidden] { display: none !important; }
+
+  .app { display: grid; grid-template-columns: var(--sidebar) 1fr; min-height: 100vh; }
+  .sidebar { position: sticky; top: 0; height: 100vh; border-right: 1px solid var(--border); background: var(--surface); display: flex; flex-direction: column; padding: 20px 14px; gap: 24px; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px; font-weight: 650; font-size: 15px; letter-spacing: -.01em; }
+  .brand-mark { width: 28px; height: 28px; border-radius: 8px; background: linear-gradient(135deg, #5b8cff, #8b5bff); display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 700; }
+  .nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav a { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; color: var(--muted); font-weight: 500; text-decoration: none; white-space: nowrap; }
+  .nav a:hover { background: var(--surface-2); color: var(--text); }
+  .nav a.active { background: var(--accent-soft); color: var(--text); }
+  .nav a.active svg { color: var(--accent); }
+  .nav svg { width: 18px; height: 18px; flex: none; }
+  .nav .count { margin-left: auto; font-style: normal; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+  .run-widget { margin-top: auto; border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 12px; color: var(--muted); }
+  .run-widget b { color: var(--text); font-weight: 600; display: flex; align-items: center; gap: 8px; margin-bottom: 4px; font-size: 13px; }
+
+  .content { min-width: 0; padding: 32px 40px 60px; max-width: 1280px; width: 100%; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+  h1 { font-size: 22px; font-weight: 650; letter-spacing: -.02em; margin: 0; }
+  .sub { color: var(--muted); margin: 4px 0 0; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+  .card-pad { padding: 20px; }
+  .card-title { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 36px; padding: 0 14px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-2); color: var(--text); font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; text-decoration: none !important; }
+  .btn:hover { border-color: #3c4458; background: #1e2330; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover { background: var(--accent-hover); }
+  .btn.danger { background: transparent; border-color: rgba(242,85,90,.45); color: var(--red); }
+  .btn.danger:hover { background: var(--red-soft); }
+  .btn.sm { height: 30px; padding: 0 10px; font-size: 13px; }
+  .btn:disabled { opacity: .4; cursor: not-allowed; }
+  .btn svg { width: 16px; height: 16px; }
+
+  .input, select.input, textarea.input { height: 36px; background: var(--bg); border: 1px solid var(--border-strong); color: var(--text); border-radius: 8px; padding: 0 12px; font: inherit; outline: none; min-width: 0; }
+  .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  textarea.input { height: auto; min-height: 180px; padding: 10px 12px; resize: vertical; width: 100%; font: 13px/1.6 ui-monospace, "SF Mono", Consolas, monospace; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 12px; color: var(--muted); font-weight: 500; }
+
+  .toolbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 12px; border-bottom: 1px solid var(--border); }
+  .search { position: relative; flex: 1 1 260px; }
+  .search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--faint); }
+  .search .input { width: 100%; padding-left: 34px; }
+  .toolbar .meta { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+  .table { width: 100%; border-collapse: collapse; }
+  .table th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); padding: 10px 16px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .table td { padding: 12px 16px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  .table tr:last-child td { border-bottom: 0; }
+  .table tbody tr:hover { background: rgba(255,255,255,.015); }
+  .user { font-weight: 600; color: var(--text); }
+  .user:hover { color: var(--accent); }
+  .muted { color: var(--muted); } .faint { color: var(--faint); }
+  .clip { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .nowrap { white-space: nowrap; }
+  .chip { display: inline-block; font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); color: var(--muted); margin: 0 4px 4px 0; white-space: nowrap; }
+  a.chip:hover { color: var(--text); text-decoration: none; border-color: var(--border-strong); }
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+  .empty { padding: 56px 20px; text-align: center; color: var(--muted); }
+  .empty b { display: block; color: var(--text); font-size: 15px; margin-bottom: 4px; }
+
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 550; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; text-transform: capitalize; }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .pill.running { background: var(--amber-soft); color: var(--amber); }
+  .pill.done { background: var(--green-soft); color: var(--green); }
+  .pill.failed, .pill.stopped { background: var(--red-soft); color: var(--red); }
+  .pill.queued { color: var(--faint); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .dot.on { background: var(--green); box-shadow: 0 0 0 4px var(--green-soft); animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 7px transparent; } }
+
+  .grid-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+  .pcard { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+  .pcard-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; flex: none; display: grid; place-items: center; font-weight: 650; color: #fff; text-transform: uppercase; }
+  .pcard-name { min-width: 0; flex: 1; }
+  .pcard-name a { color: var(--text); font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .metric { font-size: 28px; font-weight: 650; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .metric-label { color: var(--muted); font-size: 12px; }
+  .progress { height: 6px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+  .progress span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width .4s; }
+  .progress.done span { background: var(--green); }
+  .pcard-foot { display: flex; gap: 8px; margin-top: auto; }
+  .pcard-foot .btn { flex: 1; }
+
+  .run-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 20px; align-items: start; }
+  .settings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 16px 0; }
+  .settings .input { width: 100%; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .between { justify-content: space-between; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); border-block: 1px solid var(--border); }
+  .stats div { background: var(--surface); padding: 14px 16px; }
+  .stats b { display: block; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stats span { font-size: 12px; color: var(--muted); }
+  .scroll { max-height: 520px; overflow: auto; }
+  .alert { margin-top: 12px; padding: 10px 12px; border-radius: 8px; font-size: 13px; white-space: pre-wrap; word-break: break-word; }
+  .alert.error { background: var(--red-soft); color: #ff9ea1; border: 1px solid rgba(242,85,90,.3); }
+  .alert.ok { background: var(--green-soft); color: var(--green); border: 1px solid rgba(63,207,142,.3); }
+  pre.log { margin: 0; padding: 16px; font: 12px/1.6 ui-monospace, "SF Mono", Consolas, monospace; color: #c9cede; white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; }
+
+  .toast { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); background: #232836; color: var(--text); border: 1px solid var(--border-strong); padding: 10px 16px; border-radius: 10px; font-weight: 500; opacity: 0; pointer-events: none; transition: .2s; z-index: 50; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 1100px) {
+    .run-grid { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; }
+    .sidebar { position: sticky; z-index: 10; height: auto; flex-direction: row; align-items: center; padding: 10px 12px; gap: 12px; border-right: 0; border-bottom: 1px solid var(--border); overflow-x: auto; }
+    .brand span { display: none; }
+    .nav { flex-direction: row; }
+    .nav .count { display: none; }
+    .run-widget { margin: 0 0 0 auto; border: 0; padding: 0; white-space: nowrap; }
+    .run-widget small { display: none; }
+    .content { padding: 20px 16px 48px; }
+    .settings { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .responsive thead { display: none; }
+    .responsive tr { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 12px 16px; border-bottom: 1px solid var(--border); }
+    .responsive tr:last-child { border-bottom: 0; }
+    .responsive td { padding: 0; border: 0; }
+    .responsive td:empty { display: none; }
+    .responsive td.full { grid-column: 1 / -1; }
+    .responsive td.side { text-align: right; }
+    .clip { max-width: none; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  }
+  @media (max-width: 520px) {
+    .nav a span { display: none; }
+    .page-head .actions, .page-head .actions .btn { width: 100%; }
+    .page-head .actions .btn { flex: 1; }
+    .settings { grid-template-columns: 1fr 1fr; }
+    .toolbar .meta { width: 100%; margin: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">L</div><span>Lead Scraper</span></div>
+    <nav class="nav">
+      <a href="#/leads" data-route="leads">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>Leads</span><em class="count" id="navLeads"></em></a>
+      <a href="#/pages" data-route="pages">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+        <span>Pages</span><em class="count" id="navPages"></em></a>
+      <a href="#/run" data-route="run">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        <span>Run</span></a>
+      <a href="#/debug" data-route="debug">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2l1.9 1.9M16 2l-1.9 1.9M9 7.1V6a3 3 0 0 1 6 0v1.1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9M6.5 9C4.6 8.8 3 7.1 3 5M17.5 9c1.9-.2 3.5-1.9 3.5-4M6 13H2M22 13h-4M3 21c0-2.1 1.6-3.8 3.6-4M21 21c0-2.1-1.6-3.8-3.6-4"/></svg>
+        <span>Debug</span></a>
+    </nav>
+    <a class="run-widget" href="#/run" style="text-decoration:none">
+      <b><i class="dot" id="runDot"></i><span id="runState">Idle</span></b>
+      <small id="runDetail">No batch running</small>
+    </a>
+  </aside>
+
+  <main class="content">
+    <!-- Leads -->
+    <section id="view-leads" hidden>
+      <div class="page-head">
+        <div>
+          <h1 id="leadsTitle">Male leads</h1>
+          <p class="sub" id="leadsSub">Unique male commenters across all scraped pages.</p>
+        </div>
+        <div class="actions">
+          <button class="btn" onclick="copyLeads()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            Copy usernames</button>
+          <button class="btn primary" onclick="downloadLeads()">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>
+            Download .txt</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="toolbar">
+          <div class="search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <input class="input" id="leadSearch" type="search" placeholder="Search username, name or comment" oninput="state.leadPage = 0; renderLeads()">
+          </div>
+          <select class="input" id="leadPageFilter" onchange="location.hash = this.value ? '#/leads/' + encodeURIComponent(this.value) : '#/leads'"></select>
+          <span class="meta" id="leadsMeta"></span>
+        </div>
+        <table class="table responsive">
+          <thead><tr><th>Username</th><th>Name</th><th>Page</th><th>Latest comment</th><th>Commented</th></tr></thead>
+          <tbody id="leadsBody"></tbody>
+        </table>
+        <div class="pager" id="leadsPager"></div>
+      </div>
+    </section>
+
+    <!-- Pages -->
+    <section id="view-pages" hidden>
+      <div class="page-head">
+        <div>
+          <h1>Pages</h1>
+          <p class="sub">Every scraped Instagram page and how many male leads it produced.</p>
+        </div>
+        <div class="actions">
+          <div class="search" style="flex:0 1 260px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <input class="input" id="pageSearch" type="search" placeholder="Search pages" oninput="renderPages()">
+          </div>
+        </div>
+      </div>
+      <div class="grid-pages" id="pagesGrid"></div>
+    </section>
+
+    <!-- Run -->
+    <section id="view-run" hidden>
+      <div class="page-head">
+        <div>
+          <h1>Run scraper</h1>
+          <p class="sub">Up to 10 pages scrape at once, one Brave tab each. The rest wait in line.</p>
+        </div>
+      </div>
+      <div class="run-grid">
+        <div class="card card-pad">
+          <div class="row between" style="margin-bottom:10px">
+            <p class="card-title" style="margin:0">Instagram pages</p>
+            <span class="muted" id="pageCount" style="font-size:12px"></span>
+          </div>
+          <textarea class="input" id="pagesInput" placeholder="One per line: handle, @handle or profile URL" oninput="countPages()"></textarea>
+          <div class="row" style="margin-top:8px">
+            <button class="btn sm" onclick="loadPageLists()">Load OnlyFans + men's niche lists</button>
+            <button class="btn sm" onclick="document.getElementById('pagesInput').value = ''; countPages()">Clear</button>
+          </div>
+          <div class="settings">
+            <div class="field"><label for="targetMale">Male target / page</label><input class="input" type="number" id="targetMale" value="1500" min="1"></div>
+            <div class="field"><label for="days">Comment age (days)</label><input class="input" type="number" id="days" value="14" min="0"></div>
+            <div class="field"><label for="tabs">Tabs at once</label><input class="input" type="number" id="tabs" value="10" min="1" max="10"></div>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="startBtn" onclick="startBatch()">
+              <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>Start</button>
+            <button class="btn danger" id="stopBtn" onclick="stopBatch()">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
+          </div>
+          <div id="runMsg" hidden></div>
+        </div>
+
+        <div class="card">
+          <div class="card-pad row between" style="padding-bottom:16px">
+            <div>
+              <p class="card-title">Progress</p>
+              <div class="muted" id="batchInfo" style="font-size:13px">No batch has run yet.</div>
+            </div>
+            <span id="batchPill"></span>
+          </div>
+          <div class="stats" id="batchStats" hidden></div>
+          <div class="scroll" id="batchTable" hidden>
+            <table class="table responsive"><thead><tr><th>Page</th><th>Status</th><th>Latest</th></tr></thead><tbody id="batchBody"></tbody></table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Debug -->
+    <section id="view-debug" hidden>
+      <div class="page-head">
+        <div>
+          <h1>Debug</h1>
+          <p class="sub">If something doesn't work, copy this and paste it in the chat.</p>
+        </div>
+        <div class="actions">
+          <button class="btn" onclick="loadDebug()">Refresh</button>
+          <button class="btn primary" onclick="copyDebug()">Copy debug info</button>
+        </div>
+      </div>
+      <div class="card"><pre class="log" id="debugOut">Loading…</pre></div>
+    </section>
+  </main>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const state = { leads: [], pages: [], batch: null, leadPage: 0, filterPage: '' };
+const PER_PAGE = 100;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = n => Number(n || 0).toLocaleString();
+const igUrl = u => 'https://www.instagram.com/' + encodeURIComponent(u) + '/';
+
+function ago(iso) {
+  if (!iso) return '';
+  const s = (Date.now() - new Date(iso)) / 1000;
+  if (s < 60) return 'just now';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+  if (s < 86400 * 30) return Math.floor(s / 86400) + 'd ago';
+  return new Date(iso).toLocaleDateString();
+}
+function toast(text) {
+  const t = $('toast');
+  t.textContent = text;
+  t.classList.add('show');
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove('show'), 2200);
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const ta = document.createElement('textarea');
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    const ok = document.execCommand('copy'); ta.remove(); return ok;
+  }
+}
+function download(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function avatarColor(s) {
+  let h = 0;
+  for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return 'hsl(' + h + ' 55% 45%)';
+}
+async function getJson(url, opts) {
+  const r = await fetch(url, opts);
+  return r.json();
+}
+
+// Routing
+function route() {
+  const [, view = 'leads', arg = ''] = location.hash.split('/');
+  const name = ['leads', 'pages', 'run', 'debug'].includes(view) ? view : 'leads';
+  for (const v of ['leads', 'pages', 'run', 'debug']) $('view-' + v).hidden = v !== name;
+  document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('active', a.dataset.route === name));
+  if (name === 'leads') {
+    const page = decodeURIComponent(arg);
+    if (page !== state.filterPage) { state.filterPage = page; state.leadPage = 0; }
+    loadLeads();
+  }
+  if (name === 'pages') loadPages();
+  if (name === 'debug') loadDebug();
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+
+// Leads
+async function loadLeads() {
+  [state.leads, state.pages] = await Promise.all([getJson('/api/leads'), getJson('/api/pages')]);
+  updateCounts();
+  renderLeads();
+}
+function filteredLeads() {
+  const q = $('leadSearch').value.trim().toLowerCase();
+  return state.leads.filter(l =>
+    (!state.filterPage || l.pages.includes(state.filterPage)) &&
+    (!q || l.username.toLowerCase().includes(q) || l.name.toLowerCase().includes(q) || l.comment.toLowerCase().includes(q)));
+}
+function renderLeads() {
+  const sel = $('leadPageFilter');
+  sel.innerHTML = '<option value="">All pages</option>' + state.pages.map(p =>
+    '<option value="' + esc(p.page) + '"' + (p.page === state.filterPage ? ' selected' : '') + '>@' + esc(p.page) + ' (' + num(p.male) + ')</option>').join('');
+  $('leadsTitle').textContent = state.filterPage ? '@' + state.filterPage : 'Male leads';
+  $('leadsSub').innerHTML = state.filterPage
+    ? 'Male commenters from this page. <a href="' + igUrl(state.filterPage) + '" target="_blank" rel="noopener">Open on Instagram</a>'
+    : 'Unique male commenters across all scraped pages.';
+
+  const rows = filteredLeads();
+  const pages = Math.max(1, Math.ceil(rows.length / PER_PAGE));
+  state.leadPage = Math.min(state.leadPage, pages - 1);
+  const slice = rows.slice(state.leadPage * PER_PAGE, (state.leadPage + 1) * PER_PAGE);
+  $('leadsMeta').textContent = num(rows.length) + (rows.length === 1 ? ' lead' : ' leads');
+
+  if (!state.leads.length) {
+    $('leadsBody').innerHTML = '<tr><td colspan="5" class="full"><div class="empty"><b>No leads yet</b>Run the scraper on some pages and male usernames will show up here.<br><br><a class="btn primary" href="#/run">Go to Run</a></div></td></tr>';
+  } else if (!rows.length) {
+    $('leadsBody').innerHTML = '<tr><td colspan="5" class="full"><div class="empty"><b>No matches</b>Try a different search or page.</div></td></tr>';
+  } else {
+    $('leadsBody').innerHTML = slice.map(l =>
+      '<tr>' +
+      '<td><a class="user" href="' + igUrl(l.username) + '" target="_blank" rel="noopener">@' + esc(l.username) + '</a></td>' +
+      '<td class="side">' + (l.name ? esc(l.name) : '<span class="faint">–</span>') + '</td>' +
+      '<td class="full">' + l.pages.map(p => '<a class="chip" href="#/leads/' + encodeURIComponent(p) + '">@' + esc(p) + '</a>').join('') + '</td>' +
+      '<td class="full"><div class="clip" title="' + esc(l.comment) + '">' + esc(l.comment) + '</div></td>' +
+      '<td class="full nowrap faint">' + (l.commented_at ? ago(l.commented_at) : '') + '</td>' +
+      '</tr>').join('');
+  }
+  $('leadsPager').hidden = rows.length <= PER_PAGE;
+  $('leadsPager').innerHTML =
+    '<span>' + num(state.leadPage * PER_PAGE + 1) + '–' + num(state.leadPage * PER_PAGE + slice.length) + ' of ' + num(rows.length) + '</span>' +
+    '<div class="row"><button class="btn sm" onclick="leadPageTo(-1)"' + (state.leadPage === 0 ? ' disabled' : '') + '>Previous</button>' +
+    '<button class="btn sm" onclick="leadPageTo(1)"' + (state.leadPage >= pages - 1 ? ' disabled' : '') + '>Next</button></div>';
+}
+function leadPageTo(d) { state.leadPage += d; renderLeads(); $('view-leads').scrollIntoView(); }
+function leadsFileName(n) { return (state.filterPage ? state.filterPage + '-male-' : 'ig-lead-') + n + '.txt'; }
+async function copyLeads() {
+  const rows = filteredLeads();
+  if (!rows.length) return toast('Nothing to copy');
+  await copyText(rows.map(l => l.username).join('\n'));
+  toast('Copied ' + num(rows.length) + ' usernames');
+}
+function downloadLeads() {
+  const rows = filteredLeads();
+  if (!rows.length) return toast('Nothing to download');
+  download(leadsFileName(rows.length), rows.map(l => l.username).join('\n') + '\n');
+}
+
+// Pages
+async function loadPages() {
+  state.pages = await getJson('/api/pages');
+  updateCounts();
+  renderPages();
+}
+function renderPages() {
+  const q = $('pageSearch').value.trim().toLowerCase().replace(/^@/, '');
+  const list = state.pages.filter(p => !q || p.page.toLowerCase().includes(q));
+  if (!state.pages.length) {
+    $('pagesGrid').innerHTML = '<div class="card empty" style="grid-column:1/-1"><b>No pages scraped yet</b>Add Instagram pages on the Run screen to get started.<br><br><a class="btn primary" href="#/run">Go to Run</a></div>';
+    return;
+  }
+  $('pagesGrid').innerHTML = list.map(p => {
+    const pct = p.target_male ? Math.min(100, Math.round(p.male / p.target_male * 100)) : 100;
+    const done = p.target_male && p.male >= p.target_male;
+    return '<div class="card pcard">' +
+      '<div class="pcard-head"><div class="avatar" style="background:' + avatarColor(p.page) + '">' + esc(p.page[0]) + '</div>' +
+      '<div class="pcard-name"><a href="' + igUrl(p.page) + '" target="_blank" rel="noopener">@' + esc(p.page) + '</a>' +
+      '<span class="muted" style="font-size:12px">' + (p.followers ? esc(p.followers) + ' followers · ' : '') + 'updated ' + esc(ago(p.updated) || '–') + '</span></div>' +
+      '<span class="pill ' + esc(p.status) + '">' + esc(p.status) + '</span></div>' +
+      '<div><div class="metric">' + num(p.male) + '</div><div class="metric-label">male leads' + (p.target_male ? ' of ' + num(p.target_male) + ' target' : '') + '</div></div>' +
+      (p.target_male ? '<div class="progress' + (done ? ' done' : '') + '"><span style="width:' + pct + '%"></span></div>' : '') +
+      '<div class="pcard-foot"><a class="btn sm" href="#/leads/' + encodeURIComponent(p.page) + '">View leads</a>' +
+      '<a class="btn sm" href="/usernames/' + encodeURIComponent(p.page) + '.txt">Download .txt</a></div>' +
+      '</div>';
+  }).join('') || '<div class="card empty" style="grid-column:1/-1"><b>No matches</b></div>';
+}
+function updateCounts() {
+  $('navPages').textContent = state.pages.length ? num(state.pages.length) : '';
+  if (state.leads.length) $('navLeads').textContent = num(state.leads.length);
+}
+
+// Run
+function countPages() {
+  const n = new Set($('pagesInput').value.split(/[\s,]+/).filter(Boolean)).size;
+  $('pageCount').textContent = n ? num(n) + ' page' + (n === 1 ? '' : 's') : '';
+}
+function runMsg(text, kind) {
+  const el = $('runMsg');
+  el.hidden = !text;
+  el.className = 'alert ' + (kind || 'ok');
+  el.textContent = text || '';
+}
+async function loadPageLists(silent) {
+  const handles = await getJson('/api/page-lists');
+  $('pagesInput').value = handles.join('\n');
+  countPages();
+  if (!silent) toast('Loaded ' + handles.length + ' pages');
+}
+async function startBatch() {
+  const body = { pages: $('pagesInput').value, target_male: $('targetMale').value, days: $('days').value, tabs: $('tabs').value };
+  if (!body.pages.trim()) { runMsg('The pages box is empty. Add at least one Instagram page first.', 'error'); return $('pagesInput').focus(); }
+  $('startBtn').disabled = true;
+  runMsg('Starting…');
+  let r;
+  try {
+    r = await getJson('/api/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (e) {
+    $('startBtn').disabled = false;
+    return runMsg('Could not reach the dashboard (' + e.message + '). Is it still running?', 'error');
+  }
+  if (r.error) {
+    $('startBtn').disabled = false;
+    return runMsg(r.error + '\n\nOpen Debug in the menu and press "Copy debug info".', 'error');
+  }
+  runMsg('Started ' + r.pages.length + ' page(s). Brave tabs open a few seconds apart.');
+  setTimeout(loadBatch, 1500);
+}
+async function stopBatch() {
+  if (!confirm('Stop all running pages? Progress so far is kept.')) return;
+  const r = await getJson('/api/batch/stop', { method: 'POST' });
+  runMsg(r.error || 'Stopping…', r.error ? 'error' : 'ok');
+  setTimeout(loadBatch, 1500);
+}
+async function loadBatch() {
+  let b;
+  try { b = await getJson('/api/batch'); } catch { return; }
+  state.batch = b;
+  const running = b && b.status === 'running';
+  $('startBtn').disabled = running;
+  $('stopBtn').disabled = !running;
+
+  const counts = { done: 0, running: 0, queued: 0, failed: 0, stopped: 0 };
+  for (const it of (b && b.items) || []) counts[it.status] = (counts[it.status] || 0) + 1;
+  const total = b ? b.items.length : 0;
+
+  $('runDot').className = 'dot' + (running ? ' on' : '');
+  $('runState').textContent = running ? 'Running' : 'Idle';
+  $('runDetail').textContent = running ? counts.done + ' / ' + total + ' pages done' : (b ? 'Last batch ' + b.status : 'No batch running');
+
+  if (!b) return;
+  $('batchPill').innerHTML = '<span class="pill ' + esc(b.status) + '">' + esc(b.status) + '</span>';
+  $('batchInfo').textContent = total + ' pages · ' + b.tabs + ' tabs · ' + num(b.target_male) + ' male target · last ' + (b.days || 'all') + ' days · started ' + ago(b.started_at);
+  $('batchStats').hidden = false;
+  $('batchTable').hidden = false;
+  $('batchStats').innerHTML =
+    '<div><b>' + counts.running + '</b><span>Running</span></div>' +
+    '<div><b>' + counts.done + '</b><span>Done</span></div>' +
+    '<div><b>' + counts.queued + '</b><span>Waiting</span></div>' +
+    '<div><b>' + (counts.failed + counts.stopped) + '</b><span>Failed / stopped</span></div>';
+  const order = { running: 0, failed: 1, done: 2, stopped: 3, queued: 4 };
+  const items = [...b.items].sort((x, y) => (order[x.status] ?? 9) - (order[y.status] ?? 9));
+  $('batchBody').innerHTML = items.map(it =>
+    '<tr><td><a class="user" href="#/leads/' + encodeURIComponent(it.page) + '">@' + esc(it.page) + '</a></td>' +
+    '<td class="side"><span class="pill ' + esc(it.status) + '">' + esc(it.status === 'queued' ? 'waiting' : it.status) + '</span></td>' +
+    '<td class="full"><div class="clip" title="' + esc(it.last) + '">' + (esc(it.last) || '<span class="faint">–</span>') + '</div></td></tr>').join('');
+}
+
+// Debug
+async function loadDebug() {
+  try { $('debugOut').textContent = await (await fetch('/api/debug')).text(); }
+  catch (e) { $('debugOut').textContent = 'Dashboard not reachable: ' + e.message; }
+  return $('debugOut').textContent;
+}
+async function copyDebug() {
+  await copyText(await loadDebug());
+  toast('Debug info copied. Paste it in the chat.');
+}
+
+route();
+loadBatch();
+loadPageLists(true);
+getJson('/api/leads').then(l => { state.leads = l; updateCounts(); });
+getJson('/api/pages').then(p => { state.pages = p; updateCounts(); });
+setInterval(loadBatch, 3000);
+setInterval(() => {
+  if (!$('view-pages').hidden) loadPages();
+  if (!$('view-leads').hidden && document.activeElement !== $('leadSearch')) loadLeads();
+}, 15000);
+</script>
+</body>
+</html>
