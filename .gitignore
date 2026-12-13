@@ -1,0 +1,10 @@
+node_modules/
+brave-profile/
+output/
+ig-output/
+ig-lead-*.txt
+logs/
+runs/
+runs-old/
+.DS_Store
+sheet-url.txt

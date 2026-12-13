@@ -1,0 +1,12 @@
+{
+  "mom": ["momthreads", "moms", "momlife", "parenting", "motherhood", "toddler", "pregnancy", "sahm"],
+  "regions": ["texas", "california", "florida", "newyork", "ohio", "georgia", "arizona", "chicago", "houston", "dallas", "losangeles", "usa", "america"],
+  "politics": ["politics", "trump", "biden", "election", "democrats", "republicans", "maga", "kamala", "congress"],
+  "nsfw_dating": ["nsfw", "dating", "relationships", "single", "spicy", "thirsttrap", "hookup"],
+  "adult": ["onlyfans", "fanvue", "nude", "nudist", "naturism", "adultcontent", "18plus", "contentcreator", "spicycontent", "lingerie", "boudoir"],
+  "lgbtq": ["lgbtq", "gay", "gaythreads", "lesbian", "queer", "bisexual", "trans", "transgender", "pride", "nonbinary", "gaymen", "sapphic"],
+  "sexism_gender": ["sexism", "misogyny", "feminism", "redpill", "manosphere", "genderroles"],
+  "men_leaning": ["dadthreads", "dads", "fatherhood", "mensmentalhealth", "menshealth", "gym", "bodybuilding", "fishing", "hunting", "cars", "trucks", "crypto", "stocks", "ufc", "mma", "golf", "bbq", "grilling", "veterans", "barbershop"],
+  "food": ["foodie", "food", "recipes", "cooking", "baking", "foodthreads"],
+  "general": ["memes", "sports", "nfl", "nba", "music", "books", "movies", "gaming", "fitness", "travel", "tech", "ai", "fashion", "beauty", "pets", "dogs", "cats", "kpop", "anime", "faith"]
+}
