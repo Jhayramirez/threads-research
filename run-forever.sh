@@ -1,8 +1,6 @@
 #!/bin/zsh
-# Scrape -> archive -> update Google Sheet, forever. Stop with: pkill -f run-forever.sh
+# Threads scrape -> archive, forever. Stop with: pkill -f run-forever.sh
 cd "$(dirname "$0")"
-SHEET="$(cat sheet-url.txt 2>/dev/null)"
-[[ -n "$SHEET" ]] || { echo "Put your Google Sheet URL in sheet-url.txt"; exit 1; }
 mkdir -p runs logs
 
 while true; do
@@ -12,6 +10,5 @@ while true; do
   node scrape.mjs --deep --seed-runs --tabs 3 --scrolls 10 --max-communities 300 --max-profiles 500 > "logs/$stamp.log" 2>&1
   tail -3 "logs/$stamp.log"
   mkdir -p "runs/$stamp" && cp output/*.csv "runs/$stamp/"
-  node to-sheet.mjs "$SHEET" || echo "sheet update failed"
   sleep 300
 done
