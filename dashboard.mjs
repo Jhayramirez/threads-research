@@ -2,7 +2,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import os from 'node:os';
+import { spawn, execSync } from 'node:child_process';
 import { parseCsv, uniqueUsernames, toHandle } from './csv.mjs';
 
 const ROOT = 'ig-output';
@@ -57,8 +58,43 @@ function startBatch({ pages, tabs, target_male, days }) {
     '--days', String(Math.max(0, Number(days) || 0))];
   fs.mkdirSync('logs', { recursive: true });
   const out = fs.openSync('logs/ig-batch.log', 'a');
-  spawn(process.execPath, args, { detached: true, stdio: ['ignore', out, out], windowsHide: true }).unref();
-  return { ok: true, pages: handles };
+  const child = spawn(process.execPath, args, { detached: true, stdio: ['ignore', out, out], windowsHide: true });
+  child.unref();
+  return new Promise(resolve => {
+    const timer = setTimeout(() => resolve({ ok: true, pages: handles }), 3000);
+    const fail = why => { clearTimeout(timer); resolve({ error: `The batch crashed on start (${why}). Open Debug below and copy it.\n` + tail('logs/ig-batch.log', 15) }); };
+    child.on('error', e => fail(e.message));
+    child.on('exit', code => { if (code !== 0) fail(`exit code ${code}`); });
+  });
+}
+
+const tail = (file, n) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trimEnd().split(/\r?\n/).slice(-n).join('\n') : `(no ${file})`;
+
+async function debugInfo() {
+  const lines = [];
+  const add = (k, v) => lines.push(`${k}: ${v}`);
+  const run = cmd => { try { return execSync(cmd, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return '(failed)'; } };
+  add('time', new Date().toISOString());
+  add('platform', `${process.platform} ${os.release()} ${process.arch}`);
+  add('node', process.version);
+  add('folder', process.cwd());
+  add('git', run('git log -1 --format="%h %s"'));
+  add('playwright-core installed', fs.existsSync('node_modules/playwright-core'));
+  add('ig-output exists', fs.existsSync(ROOT));
+  for (const host of ['127.0.0.1', 'localhost']) {
+    try {
+      const r = await fetch(`http://${host}:9222/json/version`, { signal: AbortSignal.timeout(2000) });
+      add(`brave ${host}:9222`, `OK ${(await r.json()).Browser}`);
+    } catch (e) { add(`brave ${host}:9222`, `NOT REACHABLE (${e.cause?.code || e.message})`); }
+  }
+  const b = readBatch();
+  lines.push('', '--- batch.json ---', b ? JSON.stringify({ ...b, items: undefined }, null, 1) : '(no batch yet)');
+  if (b) for (const it of b.items) lines.push(`@${it.page} ${it.status} exit=${it.exit_code ?? ''} ${it.last}`);
+  lines.push('', '--- logs/ig-batch.log (last 30) ---', tail('logs/ig-batch.log', 30));
+  for (const it of (b?.items || []).filter(it => it.status !== 'queued').slice(0, 10)) {
+    lines.push('', `--- logs/ig/${it.page}.log (last 12) ---`, tail(`logs/ig/${it.page}.log`, 12));
+  }
+  return lines.join('\n');
 }
 
 function stopBatch() {
@@ -128,10 +164,15 @@ const HTML = String.raw`<!doctype html>
       <button id="startBtn" onclick="startBatch()">Start</button>
       <button id="stopBtn" class="stop" onclick="stopBatch()">Stop</button>
       <button onclick="loadPageLists(true)">Load OnlyFans + men's niche lists</button>
-      <span id="batchMsg" class="muted"></span>
+      <span id="batchMsg" class="muted" style="white-space:pre-wrap"></span>
     </div>
     <div id="batch" style="margin-top:12px"></div>
   </div>
+  <details class="panel" id="debugPanel" ontoggle="if (this.open) loadDebug()">
+    <summary><b>Debug</b> <span class="muted">If something doesn't work, press Copy and paste it to the chat.</span></summary>
+    <div class="runrow"><button onclick="copyDebug()">Copy debug info</button><button onclick="loadDebug()">Refresh</button><span id="debugMsg" class="muted"></span></div>
+    <pre id="debugOut" style="white-space:pre-wrap;font-size:12px;max-height:420px;overflow:auto;background:#11141b;padding:10px;border-radius:8px"></pre>
+  </details>
   <div class="cards" id="cards"></div>
   <div class="grid2">
     <div class="panel"><b>Comparison across pages</b> <span class="muted">(% of commenters with a guessable gender)</span>
@@ -170,8 +211,15 @@ async function startBatch() {
     document.getElementById('pagesInput').focus();
     return;
   }
-  const r = await (await fetch('/api/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
-  msg(r.error || 'Started ' + r.pages.length + ' page(s): ' + r.pages.map(p => '@' + p).join(', '), Boolean(r.error));
+  msg('Starting…');
+  let r;
+  try {
+    r = await (await fetch('/api/batch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+  } catch (e) {
+    return msg('Could not reach the dashboard (' + e.message + '). Is the black Start.bat window / node still running?', true);
+  }
+  msg(r.error || 'Started ' + r.pages.length + ' page(s). Brave tabs open a few seconds apart.', Boolean(r.error));
+  if (r.error) { document.getElementById('debugPanel').open = true; loadDebug(); }
   if (r.ok) document.getElementById('pagesInput').value = '';
   setTimeout(loadBatch, 1500);
 }
@@ -252,6 +300,17 @@ async function load() {
     p.posts.map((r, i) => '<tr><td>' + (i + 1) + '</td><td><a href="' + r.post_url + '" target="_blank">' + r.post_url.split('/p/')[1].replace('/', '') + '</a></td><td>' + (r.posted_at || '').slice(0, 10) + '</td><td>' + r.comments_read + ' / ' + r.comments_reported + '</td><td>' + r.unique_commenters + '</td><td>' + r.male + '</td><td>' + r.female + '</td><td>' + r.unknown + '</td><td>' + fmt(r.male_pct_of_known) + '%</td></tr>').join('');
   renderComments();
 }
+async function loadDebug() {
+  const out = document.getElementById('debugOut');
+  try { out.textContent = await (await fetch('/api/debug')).text(); }
+  catch (e) { out.textContent = 'Dashboard not reachable: ' + e.message; }
+  return out.textContent;
+}
+async function copyDebug() {
+  const text = await loadDebug();
+  try { await navigator.clipboard.writeText(text); document.getElementById('debugMsg').textContent = 'Copied. Paste it in the chat.'; }
+  catch { getSelection().selectAllChildren(document.getElementById('debugOut')); document.getElementById('debugMsg').textContent = 'Selected. Press Ctrl+C to copy.'; }
+}
 async function loadPageLists(force) {
   const box = document.getElementById('pagesInput');
   if (box.value.trim() && !force) return;
@@ -269,9 +328,10 @@ http.createServer(async (req, res) => {
   const json = obj => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(obj)); };
   if (u === '/api/data') return json(collect());
   if (u === '/api/batch' && req.method === 'GET') return json(readBatch());
-  if (u === '/api/batch' && req.method === 'POST') return json(startBatch(await readBody(req)));
+  if (u === '/api/batch' && req.method === 'POST') return json(await startBatch(await readBody(req)));
   if (u === '/api/batch/stop' && req.method === 'POST') return json(stopBatch());
   if (u === '/api/page-lists') return json(readPageLists());
+  if (u === '/api/debug') { res.setHeader('Content-Type', 'text/plain; charset=utf-8'); return res.end(await debugInfo()); }
   const want = u.match(/^\/usernames\/([^/]+)\.txt$/);
   if (want) {
     const handle = decodeURIComponent(want[1]);

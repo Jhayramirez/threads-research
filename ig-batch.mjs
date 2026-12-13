@@ -21,8 +21,9 @@ if (!handles.length) { console.log('usage: node ig-batch.mjs <page|url> [...] [-
 
 const STATUS = 'ig-output/batch.json';
 const STOP_FILE = 'ig-output/batch.stop';
-fs.rmSync(STOP_FILE, { force: true });
+fs.mkdirSync('ig-output', { recursive: true });
 fs.mkdirSync('logs/ig', { recursive: true });
+fs.rmSync(STOP_FILE, { force: true });
 const batch = {
   pid: process.pid,
   status: 'running',

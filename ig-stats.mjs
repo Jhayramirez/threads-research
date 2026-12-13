@@ -66,7 +66,7 @@ const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 const outDir = (RESUME && latestRun(handle)) || `ig-output/${handle}/${stamp}`;
 fs.mkdirSync(`${outDir}/screenshots`, { recursive: true });
 
-const browser = await chromium.connectOverCDP('http://localhost:9222');
+const browser = await chromium.connectOverCDP('http://127.0.0.1:9222');
 const page = await browser.contexts()[0].newPage();
 await page.route('**/*', r => r.request().resourceType() === 'media' ? r.abort() : r.continue());
 
