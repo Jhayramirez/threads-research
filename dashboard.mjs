@@ -37,6 +37,15 @@ function readBatch() {
   return b;
 }
 
+function readPageLists() {
+  const files = ['onlyfans-instagram.txt', 'mens-niche.txt'];
+  const handles = files.flatMap(f => {
+    const file = path.join('page-lists', f);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/).map(toHandle).filter(Boolean) : [];
+  });
+  return [...new Set(handles)];
+}
+
 function startBatch({ pages, tabs, target_male, days }) {
   const current = readBatch();
   if (current?.status === 'running') return { error: 'A batch is already running. Stop it first.' };
@@ -118,6 +127,7 @@ const HTML = String.raw`<!doctype html>
       <label>Tabs <input type="number" id="tabs" value="10" min="1" max="10"></label>
       <button id="startBtn" onclick="startBatch()">Start</button>
       <button id="stopBtn" class="stop" onclick="stopBatch()">Stop</button>
+      <button onclick="loadPageLists(true)">Load OnlyFans + men's niche lists</button>
       <span id="batchMsg" class="muted"></span>
     </div>
     <div id="batch" style="margin-top:12px"></div>
@@ -242,7 +252,15 @@ async function load() {
     p.posts.map((r, i) => '<tr><td>' + (i + 1) + '</td><td><a href="' + r.post_url + '" target="_blank">' + r.post_url.split('/p/')[1].replace('/', '') + '</a></td><td>' + (r.posted_at || '').slice(0, 10) + '</td><td>' + r.comments_read + ' / ' + r.comments_reported + '</td><td>' + r.unique_commenters + '</td><td>' + r.male + '</td><td>' + r.female + '</td><td>' + r.unknown + '</td><td>' + fmt(r.male_pct_of_known) + '%</td></tr>').join('');
   renderComments();
 }
+async function loadPageLists(force) {
+  const box = document.getElementById('pagesInput');
+  if (box.value.trim() && !force) return;
+  const handles = await (await fetch('/api/page-lists')).json();
+  box.value = handles.join('\n');
+  if (force) msg('Loaded ' + handles.length + ' pages.');
+}
 load(); setInterval(load, 10000);
+loadPageLists();
 loadBatch(); setInterval(loadBatch, 3000);
 </script></body></html>`;
 
@@ -253,6 +271,7 @@ http.createServer(async (req, res) => {
   if (u === '/api/batch' && req.method === 'GET') return json(readBatch());
   if (u === '/api/batch' && req.method === 'POST') return json(startBatch(await readBody(req)));
   if (u === '/api/batch/stop' && req.method === 'POST') return json(stopBatch());
+  if (u === '/api/page-lists') return json(readPageLists());
   const want = u.match(/^\/usernames\/([^/]+)\.txt$/);
   if (want) {
     const handle = decodeURIComponent(want[1]);
