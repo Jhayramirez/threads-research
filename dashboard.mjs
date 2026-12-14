@@ -65,13 +65,12 @@ function readBatch() {
   return b;
 }
 
-function readPageLists() {
-  const files = ['onlyfans-instagram.txt', 'mens-niche.txt'];
-  const handles = files.flatMap(f => {
-    const file = path.join('page-lists', f);
-    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split(/\r?\n/).map(toHandle).filter(Boolean) : [];
-  });
-  return [...new Set(handles)];
+const LISTS_DIR = 'page-lists';
+const readList = name => [...new Set(fs.readFileSync(path.join(LISTS_DIR, name + '.txt'), 'utf8').split(/\r?\n/).map(toHandle).filter(Boolean))];
+function pageLists() {
+  if (!fs.existsSync(LISTS_DIR)) return [];
+  return fs.readdirSync(LISTS_DIR).filter(f => f.endsWith('.txt')).sort()
+    .map(f => f.slice(0, -4)).map(name => ({ name, count: readList(name).length }));
 }
 
 function startBatch({ pages, tabs, target_male, days }) {
@@ -152,7 +151,9 @@ http.createServer(async (req, res) => {
   if (u === '/api/batch' && req.method === 'GET') return json(readBatch());
   if (u === '/api/batch' && req.method === 'POST') return json(await startBatch(await readBody(req)));
   if (u === '/api/batch/stop' && req.method === 'POST') return json(stopBatch());
-  if (u === '/api/page-lists') return json(readPageLists());
+  if (u === '/api/page-lists') return json(pageLists());
+  const list = u.match(/^\/api\/page-lists\/([\w.-]+)$/);
+  if (list) return pageLists().some(l => l.name === list[1]) ? json(readList(list[1])) : json([]);
   if (u === '/api/debug') return text(await debugInfo());
   if (u === '/leads.txt') {
     const leads = maleLeads(collect());

@@ -247,7 +247,7 @@
           </div>
           <textarea class="input" id="pagesInput" placeholder="One per line: handle, @handle or profile URL" oninput="countPages()"></textarea>
           <div class="row" style="margin-top:8px">
-            <button class="btn sm" onclick="loadPageLists()">Load OnlyFans + men's niche lists</button>
+            <select class="input" id="listPicker" style="height:30px;font-size:13px" onchange="loadPageList(this.value)"><option value="">Load a saved list…</option></select>
             <button class="btn sm" onclick="document.getElementById('pagesInput').value = ''; countPages()">Clear</button>
           </div>
           <div class="settings">
@@ -468,11 +468,18 @@ function runMsg(text, kind) {
   el.className = 'alert ' + (kind || 'ok');
   el.textContent = text || '';
 }
-async function loadPageLists(silent) {
-  const handles = await getJson('/api/page-lists');
+async function loadListPicker() {
+  const lists = await getJson('/api/page-lists');
+  $('listPicker').innerHTML = '<option value="">Load a saved list…</option>' +
+    lists.map(l => '<option value="' + esc(l.name) + '">' + esc(l.name) + ' (' + num(l.count) + ')</option>').join('');
+}
+async function loadPageList(name) {
+  if (!name) return;
+  const handles = await getJson('/api/page-lists/' + encodeURIComponent(name));
   $('pagesInput').value = handles.join('\n');
+  $('listPicker').value = '';
   countPages();
-  if (!silent) toast('Loaded ' + handles.length + ' pages');
+  toast('Loaded ' + handles.length + ' pages from ' + name);
 }
 async function startBatch() {
   const body = { pages: $('pagesInput').value, target_male: $('targetMale').value, days: $('days').value, tabs: $('tabs').value };
@@ -546,7 +553,7 @@ async function copyDebug() {
 
 route();
 loadBatch();
-loadPageLists(true);
+loadListPicker();
 getJson('/api/leads').then(l => { state.leads = l; updateCounts(); });
 getJson('/api/pages').then(p => { state.pages = p; updateCounts(); });
 setInterval(loadBatch, 3000);
