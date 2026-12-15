@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
 import { parseCsv, uniqueUsernames, toHandle } from './csv.mjs';
 import { load as loadPipeline, update as updatePipeline, findItem, now, alive } from './pipeline-store.mjs';
+import { nicheSummaries, handlesForNiches, NICHES } from './niches.mjs';
 
 const ROOT = 'ig-output';
 const PORT = 4545;
@@ -101,8 +102,15 @@ function launch(script, args, logFile, okResult = {}) {
 const WORKERS = {
   checker: { script: 'ig-checker.mjs', log: 'logs/ig-checker.log', stop: 'ig-output/checker.stop' },
   runner: { script: 'ig-queue.mjs', log: 'logs/ig-queue.log', stop: 'ig-output/runner.stop' },
+  finder: { script: 'ig-finder.mjs', log: 'logs/ig-finder.log', stop: 'ig-output/finder.stop' },
 };
+const WORKER_LABEL = { checker: 'checker', runner: 'scraper queue', finder: 'page finder' };
 const clampNum = (v, min, max, dflt) => String(Math.min(max, Math.max(min, Number.isFinite(Number(v)) && v !== '' ? Number(v) : dflt)));
+function workerArgs(kind, body) {
+  if (kind === 'checker') return ['--min-comments', clampNum(body.min_comments, 0, 1e7, 100), '--days', clampNum(body.days, 0, 3650, 14)];
+  if (kind === 'finder') return ['--min-followers', clampNum(body.min_followers, 0, 1e9, 20000), '--min-posts', clampNum(body.min_posts, 0, 1e7, 10)];
+  return ['--tabs', clampNum(body.tabs, 1, 10, 5), '--target-male', clampNum(body.target_male, 1, 1e7, 1500), '--days', clampNum(body.days, 0, 3650, 14)];
+}
 
 function pipelineState() {
   const s = loadPipeline();
@@ -110,15 +118,28 @@ function pipelineState() {
   return s;
 }
 
-function addToPipeline({ pages, stage }) {
-  const handles = [...new Set(String(pages || '').split(/[\s,]+/).map(toHandle).filter(Boolean))];
-  if (!handles.length) return { error: 'Add at least one Instagram page or URL.' };
+function addToPipeline({ pages, niches, stage }) {
+  const nicheIds = [...new Set([].concat(niches || []).filter(id => NICHES.some(n => n.id === id)))];
+  const handles = [];
+  const seen = new Set();
+  const push = (page, niche) => {
+    const h = toHandle(page);
+    if (!h || seen.has(h.toLowerCase())) return;
+    seen.add(h.toLowerCase());
+    handles.push({ page: h, niche });
+  };
+  if (nicheIds.length) {
+    for (const id of nicheIds) for (const page of handlesForNiches([id])) push(page, id);
+  } else {
+    for (const page of String(pages || '').split(/[\s,]+/)) push(page, null);
+  }
+  if (!handles.length) return { error: niches?.length ? 'Pick at least one niche.' : 'Add at least one Instagram page or URL.' };
   const toQueue = stage === 'queue';
   return updatePipeline(s => {
     let added = 0;
-    for (const page of handles) {
+    for (const { page, niche } of handles) {
       if (findItem(s, page)) continue;
-      s.items.push({ page, stage: toQueue ? 'queue' : 'check', status: toQueue ? 'queued' : 'pending', added_at: now(), updated_at: now() });
+      s.items.push({ page, stage: toQueue ? 'queue' : 'check', status: toQueue ? 'queued' : 'pending', added_at: now(), updated_at: now(), ...(niche ? { niche } : {}) });
       added++;
     }
     return { ok: true, added, skipped: handles.length - added };
@@ -148,11 +169,9 @@ function clearPipeline({ stage, statuses }) {
 }
 
 function startWorker(kind, body) {
-  if (pipelineState()[kind].status === 'running') return { error: `The ${kind === 'checker' ? 'checker' : 'scraper queue'} is already running.` };
-  const args = kind === 'checker'
-    ? ['--min-comments', clampNum(body.min_comments, 0, 1e7, 100), '--days', clampNum(body.days, 0, 3650, 14)]
-    : ['--tabs', clampNum(body.tabs, 1, 10, 5), '--target-male', clampNum(body.target_male, 1, 1e7, 1500), '--days', clampNum(body.days, 0, 3650, 14)];
-  return launch(WORKERS[kind].script, args, WORKERS[kind].log);
+  if (!WORKERS[kind]) return { error: 'Unknown worker.' };
+  if (pipelineState()[kind].status === 'running') return { error: `The ${WORKER_LABEL[kind]} is already running.` };
+  return launch(WORKERS[kind].script, workerArgs(kind, body), WORKERS[kind].log);
 }
 
 function stopWorker(kind) {
@@ -197,12 +216,13 @@ async function debugInfo() {
   const p = pipelineState();
   const counts = {};
   for (const it of p.items) counts[`${it.stage}:${it.status}`] = (counts[`${it.stage}:${it.status}`] || 0) + 1;
-  lines.push('', '--- queue ---', `checker: ${JSON.stringify(p.checker)}`, `runner: ${JSON.stringify(p.runner)}`, `items: ${JSON.stringify(counts)}`);
+  lines.push('', '--- queue ---', `checker: ${JSON.stringify(p.checker)}`, `runner: ${JSON.stringify(p.runner)}`, `finder: ${JSON.stringify(p.finder)}`, `items: ${JSON.stringify(counts)}`);
   for (const it of p.items.filter(i => ['checking', 'running', 'failed'].includes(i.status)).slice(0, 15)) {
     lines.push(`@${it.page} ${it.stage}:${it.status} ${it.check?.reason || ''} ${it.last || ''}`);
   }
   lines.push('', '--- logs/ig-checker.log (last 20) ---', tail('logs/ig-checker.log', 20));
   lines.push('', '--- logs/ig-queue.log (last 20) ---', tail('logs/ig-queue.log', 20));
+  lines.push('', '--- logs/ig-finder.log (last 20) ---', tail('logs/ig-finder.log', 20));
   for (const it of (b?.items || []).filter(it => it.status !== 'queued').slice(0, 10)) {
     lines.push('', `--- logs/ig/${it.page}.log (last 12) ---`, tail(`logs/ig/${it.page}.log`, 12));
   }
@@ -233,11 +253,12 @@ http.createServer(async (req, res) => {
   if (u === '/api/pipeline/add' && req.method === 'POST') return json(addToPipeline(await readBody(req)));
   if (u === '/api/pipeline/item' && req.method === 'POST') return json(pipelineItem(await readBody(req)));
   if (u === '/api/pipeline/clear' && req.method === 'POST') return json(clearPipeline(await readBody(req)));
-  const worker = u.match(/^\/api\/(checker|runner)\/(start|stop)$/);
+  const worker = u.match(/^\/api\/(checker|runner|finder)\/(start|stop)$/);
   if (worker && req.method === 'POST') {
     const [, kind, verb] = worker;
     return json(verb === 'start' ? await startWorker(kind, await readBody(req)) : stopWorker(kind));
   }
+  if (u === '/api/niches') return json(nicheSummaries());
   if (u === '/api/page-lists') return json(pageLists());
   const list = u.match(/^\/api\/page-lists\/([\w.-]+)$/);
   if (list) return pageLists().some(l => l.name === list[1]) ? json(readList(list[1])) : json([]);
@@ -254,5 +275,6 @@ http.createServer(async (req, res) => {
     return text(uniqueUsernames(page.commenters, 'male').join('\n') + '\n', `${handle}-male-usernames.txt`);
   }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
   res.end(fs.readFileSync(HTML_FILE));
 }).listen(PORT, () => console.log(`Dashboard: http://localhost:${PORT}`));

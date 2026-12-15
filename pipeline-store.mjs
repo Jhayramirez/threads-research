@@ -14,7 +14,7 @@ const retry = fn => {
 
 export function load() {
   const state = retry(() => fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, 'utf8')) : {});
-  return { checker: {}, runner: {}, items: [], ...state };
+  return { checker: {}, runner: {}, finder: {}, items: [], ...state };
 }
 
 export function update(fn) {

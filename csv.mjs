@@ -3,7 +3,7 @@ import path from 'node:path';
 
 export function parseCsv(text) {
   const rows = [];
-  for (const line of text.split('\n').filter(Boolean)) {
+  for (const line of text.split(/\r?\n/).filter(Boolean)) {
     const cells = [];
     let cur = '', q = false;
     for (let i = 0; i < line.length; i++) {

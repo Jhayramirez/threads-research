@@ -136,12 +136,22 @@
   .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
   .row-actions .btn { height: 26px; padding: 0 8px; font-size: 12px; }
   .num { font-variant-numeric: tabular-nums; }
+  .niche-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .ncard { text-align: left; padding: 16px; cursor: pointer; border: 1px solid var(--border); background: var(--surface); border-radius: var(--radius); color: inherit; font: inherit; width: 100%; }
+  .ncard:hover { border-color: var(--border-strong); background: var(--surface-2); }
+  .ncard.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 1px var(--accent); }
+  .ncard .nname { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 650; font-size: 15px; }
+  .ncard .nblurb { color: var(--muted); font-size: 12px; margin: 6px 0 10px; min-height: 32px; }
+  .ncard .metric { font-size: 22px; }
+  .check { width: 18px; height: 18px; border-radius: 5px; border: 1px solid var(--border-strong); background: var(--bg); flex: none; display: grid; place-items: center; }
+  .ncard.selected .check { background: var(--accent); border-color: var(--accent); color: #fff; }
 
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); background: #232836; color: var(--text); border: 1px solid var(--border-strong); padding: 10px 16px; border-radius: 10px; font-weight: 500; opacity: 0; pointer-events: none; transition: .2s; z-index: 50; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
   @media (max-width: 1100px) {
     .run-grid, .worker-grid { grid-template-columns: 1fr; }
+    .niche-grid { grid-template-columns: 1fr 1fr; }
   }
   @media (max-width: 860px) {
     .app { grid-template-columns: 1fr; }
@@ -169,6 +179,7 @@
     .page-head .actions, .page-head .actions .btn { width: 100%; }
     .page-head .actions .btn { flex: 1; }
     .settings { grid-template-columns: 1fr 1fr; }
+    .niche-grid { grid-template-columns: 1fr; }
     .toolbar .meta { width: 100%; margin: 0; }
   }
 </style>
@@ -256,11 +267,23 @@
       <div class="page-head">
         <div>
           <h1>Queue</h1>
-          <p class="sub">The checker opens each page in one tab and passes pages whose recent posts get enough comments. The scraper picks up passed pages automatically. Both keep running and wait for new pages.</p>
+          <p class="sub">Pick a niche, add those pages to the checker, then start the checker and scraper. You can select more than one.</p>
         </div>
       </div>
 
-      <div class="worker-grid">
+      <div class="card card-pad">
+        <div class="row between" style="margin-bottom:12px">
+          <p class="card-title" style="margin:0">Select niche</p>
+          <span class="muted" id="nichePicked" style="font-size:12px"></span>
+        </div>
+        <div class="niche-grid" id="nicheGrid"></div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn primary" onclick="addNiches('check')">Add selected to checker</button>
+          <button class="btn" onclick="addNiches('queue')">Skip check, add to queue</button>
+        </div>
+      </div>
+
+      <div class="worker-grid" style="margin-top:20px">
         <div class="card card-pad">
           <div class="row between"><p class="card-title" style="margin:0">1. Checker</p><span id="checkerPill"></span></div>
           <div class="muted worker-msg" id="checkerMsg">Not running</div>
@@ -285,6 +308,20 @@
             <button class="btn primary" id="rnStart" onclick="worker('runner', 'start')"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>Start scraper</button>
             <button class="btn danger" id="rnStop" onclick="worker('runner', 'stop')"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
           </div>
+        </div>
+      </div>
+
+      <div class="card card-pad" style="margin-top:20px">
+        <div class="row between"><p class="card-title" style="margin:0">3. Find pages from commenters</p><span id="finderPill"></span></div>
+        <div class="muted worker-msg" id="finderMsg">Not running</div>
+        <p class="muted" style="margin:8px 0 0;font-size:13px">Takes usernames from your scrapes that are not already in a list or the queue, looks up each public profile, and adds accounts above the follower minimum to the checker. Private and missing accounts are skipped. Most commenters are small, so only a small share will pass.</p>
+        <div class="settings two">
+          <div class="field"><label for="fnMin">Min followers</label><input class="input" type="number" id="fnMin" value="20000" min="0"></div>
+          <div class="field"><label for="fnPosts">Min posts</label><input class="input" type="number" id="fnPosts" value="10" min="0"></div>
+        </div>
+        <div class="row">
+          <button class="btn primary" id="fnStart" onclick="worker('finder', 'start')"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>Start finding</button>
+          <button class="btn danger" id="fnStop" onclick="worker('finder', 'stop')"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
         </div>
       </div>
 
@@ -451,7 +488,7 @@ function route() {
     loadLeads();
   }
   if (name === 'pages') loadPages();
-  if (name === 'queue') loadQueue();
+  if (name === 'queue') { loadNiches(); loadQueue(); }
   if (name === 'debug') loadDebug();
   window.scrollTo(0, 0);
 }
@@ -668,6 +705,40 @@ async function loadQueueList(name) {
   $('qListPicker').value = '';
   countQueueInput();
 }
+state.selectedNiches = new Set();
+state.niches = [];
+const CHECK = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="3"><path d="M5 12l5 5L20 7"/></svg>';
+async function loadNiches() {
+  try { state.niches = await getJson('/api/niches'); } catch { return; }
+  renderNiches();
+}
+function toggleNiche(id) {
+  if (state.selectedNiches.has(id)) state.selectedNiches.delete(id);
+  else state.selectedNiches.add(id);
+  renderNiches();
+}
+function renderNiches() {
+  const list = state.niches || [];
+  $('nicheGrid').innerHTML = list.map(n => {
+    const on = state.selectedNiches.has(n.id);
+    return '<button type="button" class="ncard' + (on ? ' selected' : '') + '" onclick="toggleNiche(\'' + esc(n.id) + '\')">' +
+      '<div class="nname">' + esc(n.name) + '<span class="check">' + (on ? CHECK : '') + '</span></div>' +
+      '<div class="nblurb">' + esc(n.blurb) + '</div>' +
+      '<div class="metric">' + num(n.count) + '</div>' +
+      '<div class="metric-label">pages</div></button>';
+  }).join('');
+  const n = [...state.selectedNiches].reduce((sum, id) => sum + (list.find(x => x.id === id)?.count || 0), 0);
+  $('nichePicked').textContent = state.selectedNiches.size ? num(n) + ' selected' : '';
+}
+async function addNiches(stage) {
+  if (!state.selectedNiches.size) return qAlert('Pick Men\'s, Sports, OnlyFans, or OF-adjacent first.');
+  const r = await post('/api/pipeline/add', { niches: [...state.selectedNiches], stage });
+  if (r.error) return qAlert(r.error);
+  qAlert('');
+  toast('Added ' + num(r.added) + ' page(s)' + (r.skipped ? ', ' + num(r.skipped) + ' already in the list' : ''));
+  state.qTab = stage === 'queue' ? 'queued' : 'check';
+  loadQueue();
+}
 async function addPages(stage) {
   const pages = $('qInput').value;
   if (!pages.trim()) return qAlert('The pages box is empty. Paste pages or load a saved list first.');
@@ -683,15 +754,22 @@ async function addPages(stage) {
 async function worker(kind, verb) {
   const body = kind === 'checker'
     ? { min_comments: $('ckMin').value, days: $('ckDays').value }
+    : kind === 'finder'
+    ? { min_followers: $('fnMin').value, min_posts: $('fnPosts').value }
     : { tabs: $('rnTabs').value, target_male: $('rnTarget').value, days: $('rnDays').value };
-  if (verb === 'stop' && !confirm(kind === 'checker' ? 'Stop the checker?' : 'Stop the scraper? Pages being scraped are marked stopped; progress is kept and Retry resumes them.')) return;
-  const btn = $(kind === 'checker' ? (verb === 'start' ? 'ckStart' : 'ckStop') : (verb === 'start' ? 'rnStart' : 'rnStop'));
+  const stopAsk = kind === 'checker' ? 'Stop the checker?'
+    : kind === 'finder' ? 'Stop finding pages?'
+    : 'Stop the scraper? Pages being scraped are marked stopped; progress is kept and Retry resumes them.';
+  if (verb === 'stop' && !confirm(stopAsk)) return;
+  const prefix = kind === 'checker' ? 'ck' : kind === 'finder' ? 'fn' : 'rn';
+  const btn = $(prefix + (verb === 'start' ? 'Start' : 'Stop'));
   btn.disabled = true;
   let r;
   try { r = await post('/api/' + kind + '/' + verb, body); }
   catch (e) { r = { error: 'Could not reach the dashboard (' + e.message + ').' }; }
   qAlert(r.error ? r.error + '\n\nOpen Debug in the menu and press "Copy debug info".' : '');
-  if (!r.error) toast(verb === 'start' ? (kind === 'checker' ? 'Checker started' : 'Scraper started') : 'Stopping…');
+  const started = { checker: 'Checker started', runner: 'Scraper started', finder: 'Finding pages' };
+  if (!r.error) toast(verb === 'start' ? started[kind] : 'Stopping…');
   setTimeout(loadQueue, 800);
 }
 async function itemAction(page, action) {
@@ -719,19 +797,27 @@ async function loadQueue() {
     if (p.runner.tabs != null) $('rnTabs').value = p.runner.tabs;
     if (p.runner.target_male != null) $('rnTarget').value = p.runner.target_male;
     if (p.runner.days != null) $('rnDays').value = p.runner.days;
+    if (p.finder.min_followers != null) $('fnMin').value = p.finder.min_followers;
+    if (p.finder.min_posts != null) $('fnPosts').value = p.finder.min_posts;
   }
   renderWorkers();
   renderQueue();
 }
 function renderWorkers() {
   const p = state.pipeline;
-  for (const [kind, prefix] of [['checker', 'ck'], ['runner', 'rn']]) {
+  for (const [kind, prefix] of [['checker', 'ck'], ['runner', 'rn'], ['finder', 'fn']]) {
     const w = p[kind] || {};
     const status = w.status || 'stopped';
     const running = status === 'running';
     $(kind + 'Pill').innerHTML = '<span class="pill ' + esc(status === 'stopped' ? 'queued' : status) + '">' + esc(running ? 'running' : status === 'error' ? 'error' : 'stopped') + '</span>';
     let message = running ? (w.message || '') : status === 'error' ? w.message : 'Not running';
     if (kind === 'checker' && running && w.checked) message += ' · ' + num(w.checked) + ' checked';
+    if (kind === 'finder' && (running || w.added || w.looked_up)) {
+      const bits = [];
+      if (w.looked_up) bits.push(num(w.looked_up) + (w.total ? ' / ' + num(w.total) : '') + ' looked up');
+      if (w.added) bits.push(num(w.added) + ' added to checker');
+      if (bits.length) message += (message ? ' · ' : '') + bits.join(' · ');
+    }
     $(kind + 'Msg').textContent = message;
     $(kind + 'Msg').style.color = status === 'error' ? 'var(--red)' : '';
     $(prefix + 'Start').disabled = running;
@@ -767,7 +853,7 @@ function renderQueue() {
   }
   $('qBody').innerHTML = rows.slice(0, Q_ROW_LIMIT).map(i => {
     const c = i.check || {};
-    const detail = i.stage === 'queue' && i.last ? i.last : c.reason || '';
+    const detail = i.stage === 'queue' && i.last ? i.last : c.reason || (i.lookup ? num(i.lookup.followers) + ' followers · ' + num(i.lookup.posts) + ' posts' : '');
     return '<tr>' +
       '<td><a class="user" href="' + igUrl(i.page) + '" target="_blank" rel="noopener">@' + esc(i.page) + '</a></td>' +
       '<td class="side"><span class="pill ' + esc(i.status) + '">' + esc(STATUS_LABEL[i.status] || i.status) + '</span></td>' +
@@ -797,6 +883,7 @@ getJson('/api/pages').then(p => { state.pages = p; updateCounts(); });
 setInterval(loadBatch, 3000);
 setInterval(() => { if (!$('view-queue').hidden) loadQueue(); }, 3000);
 getJson('/api/pipeline').then(p => { state.pipeline = p; renderWorkers(); }).catch(() => {});
+loadNiches();
 setInterval(() => {
   if (!$('view-pages').hidden) loadPages();
   if (!$('view-leads').hidden && document.activeElement !== $('leadSearch')) loadLeads();
