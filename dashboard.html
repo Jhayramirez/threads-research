@@ -121,11 +121,27 @@
   .alert.ok { background: var(--green-soft); color: var(--green); border: 1px solid rgba(63,207,142,.3); }
   pre.log { margin: 0; padding: 16px; font: 12px/1.6 ui-monospace, "SF Mono", Consolas, monospace; color: #c9cede; white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; }
 
+  .worker-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .worker-msg { font-size: 13px; margin-top: 6px; min-height: 20px; }
+  .settings.two { grid-template-columns: repeat(2, 1fr); }
+  .pill.checking { background: var(--amber-soft); color: var(--amber); }
+  .pill.rejected { background: var(--red-soft); color: var(--red); }
+  .pill.pending { color: var(--faint); }
+  .pill.error { background: var(--red-soft); color: var(--red); }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+  .tabs button { height: 30px; padding: 0 10px; border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--muted); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; white-space: nowrap; }
+  .tabs button:hover { color: var(--text); background: var(--surface-2); }
+  .tabs button.active { color: var(--text); background: var(--surface-2); border-color: var(--border-strong); }
+  .tabs button em { font-style: normal; color: var(--faint); margin-left: 4px; font-variant-numeric: tabular-nums; }
+  .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+  .row-actions .btn { height: 26px; padding: 0 8px; font-size: 12px; }
+  .num { font-variant-numeric: tabular-nums; }
+
   .toast { position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 20px); background: #232836; color: var(--text); border: 1px solid var(--border-strong); padding: 10px 16px; border-radius: 10px; font-weight: 500; opacity: 0; pointer-events: none; transition: .2s; z-index: 50; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
   @media (max-width: 1100px) {
-    .run-grid { grid-template-columns: 1fr; }
+    .run-grid, .worker-grid { grid-template-columns: 1fr; }
   }
   @media (max-width: 860px) {
     .app { grid-template-columns: 1fr; }
@@ -145,6 +161,7 @@
     .responsive td:empty { display: none; }
     .responsive td.full { grid-column: 1 / -1; }
     .responsive td.side { text-align: right; }
+    .row-actions { justify-content: flex-start; margin-top: 6px; }
     .clip { max-width: none; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   }
   @media (max-width: 520px) {
@@ -167,6 +184,9 @@
       <a href="#/pages" data-route="pages">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
         <span>Pages</span><em class="count" id="navPages"></em></a>
+      <a href="#/queue" data-route="queue">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+        <span>Queue</span><em class="count" id="navQueue"></em></a>
       <a href="#/run" data-route="run">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
         <span>Run</span></a>
@@ -229,6 +249,78 @@
         </div>
       </div>
       <div class="grid-pages" id="pagesGrid"></div>
+    </section>
+
+    <!-- Queue -->
+    <section id="view-queue" hidden>
+      <div class="page-head">
+        <div>
+          <h1>Queue</h1>
+          <p class="sub">The checker opens each page in one tab and passes pages whose recent posts get enough comments. The scraper picks up passed pages automatically. Both keep running and wait for new pages.</p>
+        </div>
+      </div>
+
+      <div class="worker-grid">
+        <div class="card card-pad">
+          <div class="row between"><p class="card-title" style="margin:0">1. Checker</p><span id="checkerPill"></span></div>
+          <div class="muted worker-msg" id="checkerMsg">Not running</div>
+          <div class="settings two">
+            <div class="field"><label for="ckMin">Min avg comments / post</label><input class="input" type="number" id="ckMin" value="100" min="0"></div>
+            <div class="field"><label for="ckDays">Posts from last (days)</label><input class="input" type="number" id="ckDays" value="14" min="0"></div>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="ckStart" onclick="worker('checker', 'start')"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>Start checker</button>
+            <button class="btn danger" id="ckStop" onclick="worker('checker', 'stop')"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
+          </div>
+        </div>
+        <div class="card card-pad">
+          <div class="row between"><p class="card-title" style="margin:0">2. Scraper</p><span id="runnerPill"></span></div>
+          <div class="muted worker-msg" id="runnerMsg">Not running</div>
+          <div class="settings">
+            <div class="field"><label for="rnTabs">Tabs at once</label><input class="input" type="number" id="rnTabs" value="5" min="1" max="10"></div>
+            <div class="field"><label for="rnTarget">Male target / page</label><input class="input" type="number" id="rnTarget" value="1500" min="1"></div>
+            <div class="field"><label for="rnDays">Comment age (days)</label><input class="input" type="number" id="rnDays" value="14" min="0"></div>
+          </div>
+          <div class="row">
+            <button class="btn primary" id="rnStart" onclick="worker('runner', 'start')"><svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>Start scraper</button>
+            <button class="btn danger" id="rnStop" onclick="worker('runner', 'stop')"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="qAlert" hidden></div>
+
+      <div class="card card-pad" style="margin-top:20px">
+        <div class="row between" style="margin-bottom:10px">
+          <p class="card-title" style="margin:0">Add pages</p>
+          <span class="muted" id="qAddCount" style="font-size:12px"></span>
+        </div>
+        <textarea class="input" id="qInput" style="min-height:110px" placeholder="One per line: handle, @handle or profile URL" oninput="countQueueInput()"></textarea>
+        <div class="row between" style="margin-top:10px">
+          <select class="input" id="qListPicker" style="height:36px" onchange="loadQueueList(this.value)"><option value="">Load a saved list…</option></select>
+          <div class="row">
+            <button class="btn" onclick="addPages('queue')">Skip check, add to queue</button>
+            <button class="btn primary" onclick="addPages('check')">Add to checker</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:20px">
+        <div class="toolbar">
+          <div class="tabs" id="qTabs"></div>
+          <div class="search" style="flex:1 1 200px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+            <input class="input" id="qSearch" type="search" placeholder="Search pages" oninput="renderQueue()">
+          </div>
+          <button class="btn sm" id="qClear" onclick="clearTab()" hidden>Clear these</button>
+        </div>
+        <div class="scroll" style="max-height:640px">
+          <table class="table responsive">
+            <thead><tr><th>Page</th><th>Status</th><th>Avg comments</th><th>Last post</th><th>Details</th><th></th></tr></thead>
+            <tbody id="qBody"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- Run -->
@@ -349,8 +441,9 @@ async function getJson(url, opts) {
 // Routing
 function route() {
   const [, view = 'leads', arg = ''] = location.hash.split('/');
-  const name = ['leads', 'pages', 'run', 'debug'].includes(view) ? view : 'leads';
-  for (const v of ['leads', 'pages', 'run', 'debug']) $('view-' + v).hidden = v !== name;
+  const views = ['leads', 'pages', 'queue', 'run', 'debug'];
+  const name = views.includes(view) ? view : 'leads';
+  for (const v of views) $('view-' + v).hidden = v !== name;
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('active', a.dataset.route === name));
   if (name === 'leads') {
     const page = decodeURIComponent(arg);
@@ -358,6 +451,7 @@ function route() {
     loadLeads();
   }
   if (name === 'pages') loadPages();
+  if (name === 'queue') loadQueue();
   if (name === 'debug') loadDebug();
   window.scrollTo(0, 0);
 }
@@ -470,8 +564,10 @@ function runMsg(text, kind) {
 }
 async function loadListPicker() {
   const lists = await getJson('/api/page-lists');
-  $('listPicker').innerHTML = '<option value="">Load a saved list…</option>' +
+  const html = '<option value="">Load a saved list…</option>' +
     lists.map(l => '<option value="' + esc(l.name) + '">' + esc(l.name) + ' (' + num(l.count) + ')</option>').join('');
+  $('listPicker').innerHTML = html;
+  $('qListPicker').innerHTML = html;
 }
 async function loadPageList(name) {
   if (!name) return;
@@ -540,6 +636,148 @@ async function loadBatch() {
     '<td class="full"><div class="clip" title="' + esc(it.last) + '">' + (esc(it.last) || '<span class="faint">–</span>') + '</div></td></tr>').join('');
 }
 
+// Queue
+const Q_TABS = [
+  { id: 'check', label: 'To check', stage: 'check', statuses: ['pending', 'checking'] },
+  { id: 'rejected', label: 'Rejected', stage: 'check', statuses: ['rejected', 'failed'], clearable: true },
+  { id: 'queued', label: 'Queued', stage: 'queue', statuses: ['queued'] },
+  { id: 'running', label: 'Scraping', stage: 'queue', statuses: ['running'] },
+  { id: 'done', label: 'Done', stage: 'queue', statuses: ['done'], clearable: true },
+  { id: 'failed', label: 'Failed', stage: 'queue', statuses: ['failed', 'stopped'], clearable: true },
+  { id: 'all', label: 'All' },
+];
+const STATUS_LABEL = { pending: 'waiting', checking: 'checking', rejected: 'rejected', failed: 'failed', queued: 'queued', running: 'scraping', done: 'done', stopped: 'stopped' };
+const Q_ROW_LIMIT = 300;
+state.qTab = 'check';
+const inTab = (t, i) => !t.stage || (i.stage === t.stage && t.statuses.includes(i.status));
+const post = (url, body) => getJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+
+function qAlert(text) {
+  $('qAlert').hidden = !text;
+  $('qAlert').className = 'alert error';
+  $('qAlert').textContent = text || '';
+}
+function countQueueInput() {
+  const n = new Set($('qInput').value.split(/[\s,]+/).filter(Boolean)).size;
+  $('qAddCount').textContent = n ? num(n) + ' page' + (n === 1 ? '' : 's') : '';
+}
+async function loadQueueList(name) {
+  if (!name) return;
+  const handles = await getJson('/api/page-lists/' + encodeURIComponent(name));
+  $('qInput').value = handles.join('\n');
+  $('qListPicker').value = '';
+  countQueueInput();
+}
+async function addPages(stage) {
+  const pages = $('qInput').value;
+  if (!pages.trim()) return qAlert('The pages box is empty. Paste pages or load a saved list first.');
+  const r = await post('/api/pipeline/add', { pages, stage });
+  if (r.error) return qAlert(r.error);
+  qAlert('');
+  $('qInput').value = '';
+  countQueueInput();
+  toast('Added ' + num(r.added) + ' page(s)' + (r.skipped ? ', ' + num(r.skipped) + ' already in the list' : ''));
+  state.qTab = stage === 'queue' ? 'queued' : 'check';
+  loadQueue();
+}
+async function worker(kind, verb) {
+  const body = kind === 'checker'
+    ? { min_comments: $('ckMin').value, days: $('ckDays').value }
+    : { tabs: $('rnTabs').value, target_male: $('rnTarget').value, days: $('rnDays').value };
+  if (verb === 'stop' && !confirm(kind === 'checker' ? 'Stop the checker?' : 'Stop the scraper? Pages being scraped are marked stopped; progress is kept and Retry resumes them.')) return;
+  const btn = $(kind === 'checker' ? (verb === 'start' ? 'ckStart' : 'ckStop') : (verb === 'start' ? 'rnStart' : 'rnStop'));
+  btn.disabled = true;
+  let r;
+  try { r = await post('/api/' + kind + '/' + verb, body); }
+  catch (e) { r = { error: 'Could not reach the dashboard (' + e.message + ').' }; }
+  qAlert(r.error ? r.error + '\n\nOpen Debug in the menu and press "Copy debug info".' : '');
+  if (!r.error) toast(verb === 'start' ? (kind === 'checker' ? 'Checker started' : 'Scraper started') : 'Stopping…');
+  setTimeout(loadQueue, 800);
+}
+async function itemAction(page, action) {
+  if (action === 'remove' && !confirm('Remove @' + page + ' from the list?')) return;
+  const r = await post('/api/pipeline/item', { page, action });
+  if (r.error) toast(r.error);
+  loadQueue();
+}
+async function clearTab() {
+  const t = Q_TABS.find(x => x.id === state.qTab);
+  if (!t || !t.clearable || !confirm('Remove all pages in "' + t.label + '" from the list?')) return;
+  const r = await post('/api/pipeline/clear', { stage: t.stage, statuses: t.statuses });
+  toast('Removed ' + num(r.removed) + ' page(s)');
+  loadQueue();
+}
+function setQTab(id) { state.qTab = id; renderQueue(); }
+
+async function loadQueue() {
+  try { state.pipeline = await getJson('/api/pipeline'); } catch { return; }
+  const p = state.pipeline;
+  if (!state.qSettingsLoaded) {
+    state.qSettingsLoaded = true;
+    if (p.checker.min_comments != null) $('ckMin').value = p.checker.min_comments;
+    if (p.checker.days != null) $('ckDays').value = p.checker.days;
+    if (p.runner.tabs != null) $('rnTabs').value = p.runner.tabs;
+    if (p.runner.target_male != null) $('rnTarget').value = p.runner.target_male;
+    if (p.runner.days != null) $('rnDays').value = p.runner.days;
+  }
+  renderWorkers();
+  renderQueue();
+}
+function renderWorkers() {
+  const p = state.pipeline;
+  for (const [kind, prefix] of [['checker', 'ck'], ['runner', 'rn']]) {
+    const w = p[kind] || {};
+    const status = w.status || 'stopped';
+    const running = status === 'running';
+    $(kind + 'Pill').innerHTML = '<span class="pill ' + esc(status === 'stopped' ? 'queued' : status) + '">' + esc(running ? 'running' : status === 'error' ? 'error' : 'stopped') + '</span>';
+    let message = running ? (w.message || '') : status === 'error' ? w.message : 'Not running';
+    if (kind === 'checker' && running && w.checked) message += ' · ' + num(w.checked) + ' checked';
+    $(kind + 'Msg').textContent = message;
+    $(kind + 'Msg').style.color = status === 'error' ? 'var(--red)' : '';
+    $(prefix + 'Start').disabled = running;
+    $(prefix + 'Stop').disabled = !running;
+  }
+  const active = p.items.filter(i => i.stage === 'queue' && ['queued', 'running'].includes(i.status)).length;
+  $('navQueue').textContent = active ? num(active) : '';
+}
+function rowActions(i) {
+  const b = (action, label) => '<button class="btn" onclick="itemAction(\'' + esc(i.page) + '\', \'' + action + '\')">' + label + '</button>';
+  const acts = [];
+  if (i.stage === 'check' && i.status === 'pending') acts.push(b('queue', 'Skip check'));
+  if (i.stage === 'check' && ['rejected', 'failed'].includes(i.status)) acts.push(b('retry', 'Re-check'), b('queue', 'Queue anyway'));
+  if (i.stage === 'queue' && i.status === 'done') acts.push('<a class="btn" href="#/leads/' + encodeURIComponent(i.page) + '">Leads</a>', b('retry', 'Scrape again'));
+  if (i.stage === 'queue' && ['failed', 'stopped'].includes(i.status)) acts.push(b('retry', 'Retry'));
+  acts.push(b('remove', 'Remove'));
+  return '<div class="row-actions">' + acts.join('') + '</div>';
+}
+function renderQueue() {
+  const p = state.pipeline;
+  if (!p) return;
+  $('qTabs').innerHTML = Q_TABS.map(t =>
+    '<button class="' + (t.id === state.qTab ? 'active' : '') + '" onclick="setQTab(\'' + t.id + '\')">' + t.label + '<em>' + num(p.items.filter(i => inTab(t, i)).length) + '</em></button>').join('');
+  const tab = Q_TABS.find(t => t.id === state.qTab);
+  $('qClear').hidden = !(tab.clearable && p.items.some(i => inTab(tab, i)));
+  const q = $('qSearch').value.trim().toLowerCase().replace(/^@/, '');
+  const rows = p.items.filter(i => inTab(tab, i) && (!q || i.page.toLowerCase().includes(q)));
+  if (!rows.length) {
+    $('qBody').innerHTML = '<tr><td colspan="6" class="full"><div class="empty">' + (p.items.length
+      ? '<b>Nothing here</b>No pages in "' + esc(tab.label) + '".'
+      : '<b>No pages yet</b>Add pages above, then start the checker and the scraper.') + '</div></td></tr>';
+    return;
+  }
+  $('qBody').innerHTML = rows.slice(0, Q_ROW_LIMIT).map(i => {
+    const c = i.check || {};
+    const detail = i.stage === 'queue' && i.last ? i.last : c.reason || '';
+    return '<tr>' +
+      '<td><a class="user" href="' + igUrl(i.page) + '" target="_blank" rel="noopener">@' + esc(i.page) + '</a></td>' +
+      '<td class="side"><span class="pill ' + esc(i.status) + '">' + esc(STATUS_LABEL[i.status] || i.status) + '</span></td>' +
+      '<td class="num muted">' + (c.avg_comments != null ? num(c.avg_comments) + ' avg' : '') + '</td>' +
+      '<td class="muted nowrap">' + (c.last_post ? 'posted ' + ago(c.last_post) : '') + '</td>' +
+      '<td class="full"><div class="clip" title="' + esc(detail) + '">' + esc(detail) + '</div></td>' +
+      '<td class="full">' + rowActions(i) + '</td></tr>';
+  }).join('') + (rows.length > Q_ROW_LIMIT ? '<tr><td colspan="6" class="full muted" style="text-align:center">Showing first ' + Q_ROW_LIMIT + ' of ' + num(rows.length) + '. Use search to find a page.</td></tr>' : '');
+}
+
 // Debug
 async function loadDebug() {
   try { $('debugOut').textContent = await (await fetch('/api/debug')).text(); }
@@ -557,6 +795,8 @@ loadListPicker();
 getJson('/api/leads').then(l => { state.leads = l; updateCounts(); });
 getJson('/api/pages').then(p => { state.pages = p; updateCounts(); });
 setInterval(loadBatch, 3000);
+setInterval(() => { if (!$('view-queue').hidden) loadQueue(); }, 3000);
+getJson('/api/pipeline').then(p => { state.pipeline = p; renderWorkers(); }).catch(() => {});
 setInterval(() => {
   if (!$('view-pages').hidden) loadPages();
   if (!$('view-leads').hidden && document.activeElement !== $('leadSearch')) loadLeads();

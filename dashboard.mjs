@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
 import { parseCsv, uniqueUsernames, toHandle } from './csv.mjs';
+import { load as loadPipeline, update as updatePipeline, findItem, now, alive } from './pipeline-store.mjs';
 
 const ROOT = 'ig-output';
 const PORT = 4545;
@@ -57,7 +58,6 @@ function maleLeads(pages) {
 }
 
 const BATCH_FILE = path.join(ROOT, 'batch.json');
-const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
 function readBatch() {
   if (!fs.existsSync(BATCH_FILE)) return null;
   const b = JSON.parse(fs.readFileSync(BATCH_FILE, 'utf8'));
@@ -78,20 +78,89 @@ function startBatch({ pages, tabs, target_male, days }) {
   if (current?.status === 'running') return { error: 'A batch is already running. Stop it first.' };
   const handles = [...new Set(String(pages || '').split(/[\s,]+/).map(toHandle).filter(Boolean))];
   if (!handles.length) return { error: 'Add at least one Instagram page or URL.' };
-  const args = ['ig-batch.mjs', ...handles,
+  return launch('ig-batch.mjs', [...handles,
     '--tabs', String(Math.min(10, Math.max(1, Number(tabs) || 10))),
     '--target-male', String(Math.max(1, Number(target_male) || 1500)),
-    '--days', String(Math.max(0, Number(days) || 0))];
+    '--days', String(Math.max(0, Number(days) || 0))], 'logs/ig-batch.log', { pages: handles });
+}
+
+// Starts a background script that outlives the dashboard; reports it if it dies in the first 3 seconds.
+function launch(script, args, logFile, okResult = {}) {
   fs.mkdirSync('logs', { recursive: true });
-  const out = fs.openSync('logs/ig-batch.log', 'a');
-  const child = spawn(process.execPath, args, { detached: true, stdio: ['ignore', out, out], windowsHide: true });
+  const out = fs.openSync(logFile, 'a');
+  const child = spawn(process.execPath, [script, ...args], { detached: true, stdio: ['ignore', out, out], windowsHide: true });
   child.unref();
   return new Promise(resolve => {
-    const timer = setTimeout(() => resolve({ ok: true, pages: handles }), 3000);
-    const fail = why => { clearTimeout(timer); resolve({ error: `The batch crashed on start (${why}). Open Debug and copy it.\n` + tail('logs/ig-batch.log', 15) }); };
+    const timer = setTimeout(() => resolve({ ok: true, ...okResult }), 3000);
+    const fail = why => { clearTimeout(timer); resolve({ error: `${script} crashed on start (${why}). Open Debug and copy it.\n` + tail(logFile, 15) }); };
     child.on('error', e => fail(e.message));
     child.on('exit', code => { if (code !== 0) fail(`exit code ${code}`); });
   });
+}
+
+const WORKERS = {
+  checker: { script: 'ig-checker.mjs', log: 'logs/ig-checker.log', stop: 'ig-output/checker.stop' },
+  runner: { script: 'ig-queue.mjs', log: 'logs/ig-queue.log', stop: 'ig-output/runner.stop' },
+};
+const clampNum = (v, min, max, dflt) => String(Math.min(max, Math.max(min, Number.isFinite(Number(v)) && v !== '' ? Number(v) : dflt)));
+
+function pipelineState() {
+  const s = loadPipeline();
+  for (const k of Object.keys(WORKERS)) if (s[k].status === 'running' && !alive(s[k].pid)) s[k].status = 'stopped';
+  return s;
+}
+
+function addToPipeline({ pages, stage }) {
+  const handles = [...new Set(String(pages || '').split(/[\s,]+/).map(toHandle).filter(Boolean))];
+  if (!handles.length) return { error: 'Add at least one Instagram page or URL.' };
+  const toQueue = stage === 'queue';
+  return updatePipeline(s => {
+    let added = 0;
+    for (const page of handles) {
+      if (findItem(s, page)) continue;
+      s.items.push({ page, stage: toQueue ? 'queue' : 'check', status: toQueue ? 'queued' : 'pending', added_at: now(), updated_at: now() });
+      added++;
+    }
+    return { ok: true, added, skipped: handles.length - added };
+  });
+}
+
+function pipelineItem({ page, action }) {
+  return updatePipeline(s => {
+    const it = findItem(s, page);
+    if (!it) return { error: `@${page} is not in the list.` };
+    if (action === 'remove') s.items = s.items.filter(x => x !== it);
+    else if (action === 'retry') it.status = it.stage === 'check' ? 'pending' : 'queued';
+    else if (action === 'queue') Object.assign(it, { stage: 'queue', status: 'queued', queued_at: now() });
+    else return { error: 'Unknown action.' };
+    it.updated_at = now();
+    return { ok: true };
+  });
+}
+
+function clearPipeline({ stage, statuses }) {
+  const drop = new Set([].concat(statuses || []));
+  return updatePipeline(s => {
+    const before = s.items.length;
+    s.items = s.items.filter(i => !(i.stage === stage && drop.has(i.status)));
+    return { ok: true, removed: before - s.items.length };
+  });
+}
+
+function startWorker(kind, body) {
+  if (pipelineState()[kind].status === 'running') return { error: `The ${kind === 'checker' ? 'checker' : 'scraper queue'} is already running.` };
+  const args = kind === 'checker'
+    ? ['--min-comments', clampNum(body.min_comments, 0, 1e7, 100), '--days', clampNum(body.days, 0, 3650, 14)]
+    : ['--tabs', clampNum(body.tabs, 1, 10, 5), '--target-male', clampNum(body.target_male, 1, 1e7, 1500), '--days', clampNum(body.days, 0, 3650, 14)];
+  return launch(WORKERS[kind].script, args, WORKERS[kind].log);
+}
+
+function stopWorker(kind) {
+  const w = pipelineState()[kind];
+  if (w.status !== 'running') return { error: 'It is not running.' };
+  fs.writeFileSync(WORKERS[kind].stop, '');
+  if (process.platform !== 'win32') { try { process.kill(w.pid, 'SIGTERM'); } catch {} }
+  return { ok: true };
 }
 
 function stopBatch() {
@@ -125,6 +194,15 @@ async function debugInfo() {
   lines.push('', '--- batch.json ---', b ? JSON.stringify({ ...b, items: undefined }, null, 1) : '(no batch yet)');
   if (b) for (const it of b.items) lines.push(`@${it.page} ${it.status} exit=${it.exit_code ?? ''} ${it.last}`);
   lines.push('', '--- logs/ig-batch.log (last 30) ---', tail('logs/ig-batch.log', 30));
+  const p = pipelineState();
+  const counts = {};
+  for (const it of p.items) counts[`${it.stage}:${it.status}`] = (counts[`${it.stage}:${it.status}`] || 0) + 1;
+  lines.push('', '--- queue ---', `checker: ${JSON.stringify(p.checker)}`, `runner: ${JSON.stringify(p.runner)}`, `items: ${JSON.stringify(counts)}`);
+  for (const it of p.items.filter(i => ['checking', 'running', 'failed'].includes(i.status)).slice(0, 15)) {
+    lines.push(`@${it.page} ${it.stage}:${it.status} ${it.check?.reason || ''} ${it.last || ''}`);
+  }
+  lines.push('', '--- logs/ig-checker.log (last 20) ---', tail('logs/ig-checker.log', 20));
+  lines.push('', '--- logs/ig-queue.log (last 20) ---', tail('logs/ig-queue.log', 20));
   for (const it of (b?.items || []).filter(it => it.status !== 'queued').slice(0, 10)) {
     lines.push('', `--- logs/ig/${it.page}.log (last 12) ---`, tail(`logs/ig/${it.page}.log`, 12));
   }
@@ -151,6 +229,15 @@ http.createServer(async (req, res) => {
   if (u === '/api/batch' && req.method === 'GET') return json(readBatch());
   if (u === '/api/batch' && req.method === 'POST') return json(await startBatch(await readBody(req)));
   if (u === '/api/batch/stop' && req.method === 'POST') return json(stopBatch());
+  if (u === '/api/pipeline' && req.method === 'GET') return json(pipelineState());
+  if (u === '/api/pipeline/add' && req.method === 'POST') return json(addToPipeline(await readBody(req)));
+  if (u === '/api/pipeline/item' && req.method === 'POST') return json(pipelineItem(await readBody(req)));
+  if (u === '/api/pipeline/clear' && req.method === 'POST') return json(clearPipeline(await readBody(req)));
+  const worker = u.match(/^\/api\/(checker|runner)\/(start|stop)$/);
+  if (worker && req.method === 'POST') {
+    const [, kind, verb] = worker;
+    return json(verb === 'start' ? await startWorker(kind, await readBody(req)) : stopWorker(kind));
+  }
   if (u === '/api/page-lists') return json(pageLists());
   const list = u.match(/^\/api\/page-lists\/([\w.-]+)$/);
   if (list) return pageLists().some(l => l.name === list[1]) ? json(readList(list[1])) : json([]);

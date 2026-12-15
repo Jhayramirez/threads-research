@@ -3,8 +3,8 @@
 //   Pages beyond --tabs wait for a free tab. Status is written to ig-output/batch.json for the dashboard.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import path from 'node:path';
 import { toHandle } from './csv.mjs';
+import { markRun } from './pipeline-store.mjs';
 
 const argv = process.argv.slice(2);
 const opts = {};
@@ -48,17 +48,6 @@ process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
 // Windows can't deliver SIGTERM to a handler, so the dashboard also asks to stop via a file.
 const stopPoll = setInterval(() => { if (fs.existsSync(STOP_FILE)) stop(); }, 2000);
-
-// A killed or crashed run leaves its summary at "running"; mark it so the dashboard shows the truth.
-function markRun(page, status) {
-  const root = `ig-output/${page}`;
-  if (!fs.existsSync(root)) return;
-  const runs = fs.readdirSync(root).filter(r => fs.existsSync(path.join(root, r, 'summary.json'))).sort();
-  if (!runs.length) return;
-  const file = path.join(root, runs.at(-1), 'summary.json');
-  const s = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (s.status === 'running') fs.writeFileSync(file, JSON.stringify({ ...s, status }, null, 2));
-}
 
 function run(item) {
   return new Promise(resolve => {
