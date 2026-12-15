@@ -16,9 +16,11 @@ export function parseProfileHtml(html, status = 200) {
   if (status === 404) return { exists: false };
   const title = html.match(/<meta property="og:title" content="([^"]*)"/)?.[1];
   if (!title) return { exists: false };
+  const name = decode(title).replace(/\s*\(@[^)]*\).*$/, '').trim();
+  if (/login/i.test(name)) return { exists: null, error: 'login-wall' };
   const desc = decode(html.match(/<meta property="og:description" content="([^"]*)"/)?.[1] || '');
   const [, followers, , posts] = desc.match(/^([\d.,]+[KMB]?) Followers, ([\d.,]+[KMB]?) Following, ([\d.,]+[KMB]?) Posts/i) || [];
-  const name = decode(title).replace(/\s*\(@[^)]*\).*$/, '').trim();
+  if (!followers) return { exists: null, error: 'no-og-counts' };
   return {
     exists: true,
     name,

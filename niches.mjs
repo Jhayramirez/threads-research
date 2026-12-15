@@ -44,6 +44,7 @@ export function nichePages() {
   for (const row of read('onlyfans-instagram.csv')) add(buckets, seen, 'of', row.instagram);
   for (const row of read('mens-niche-2.csv')) add(buckets, seen, nicheFor(row.category), row.handle);
   for (const row of read('mens-niche.csv')) add(buckets, seen, nicheFor(row.category), row.instagram);
+  for (const row of read('more-pages.csv')) add(buckets, seen, nicheFor(row.category), row.handle);
   cache = buckets;
   return cache;
 }

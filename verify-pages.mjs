@@ -33,9 +33,11 @@ async function check(item) {
       if (r.status === 429 || r.status >= 500) throw new Error(`HTTP ${r.status}`);
       const title = html.match(/<meta property="og:title" content="([^"]*)"/)?.[1];
       if (!title) return { ...item, exists: false };
+      const name = decode(title).replace(/\s*\(@[^)]*\).*$/, '').trim();
+      if (/login/i.test(name)) return { ...item, exists: null, error: 'login-wall' };
       const desc = decode(html.match(/<meta property="og:description" content="([^"]*)"/)?.[1] || '');
       const [, followers, following, posts] = desc.match(/^([\d.,]+[KMB]?) Followers, ([\d.,]+[KMB]?) Following, ([\d.,]+[KMB]?) Posts/i) || [];
-      const name = decode(title).replace(/\s*\(@[^)]*\).*$/, '').trim();
+      if (!followers) return { ...item, exists: null, error: 'no-og-counts' };
       return { ...item, exists: true, name, followers: followers || '', followers_num: toNum(followers), posts_num: toNum(posts) };
     } catch (e) {
       if (attempt === 4) return { ...item, exists: null, error: e.message };
