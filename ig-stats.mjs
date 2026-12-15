@@ -200,22 +200,30 @@ saveProgress('running');
 const firstGrid = page.locator('a[href*="/p/"], a[href*="/reel/"]').first();
 await firstGrid.click();
 
-let sampled = 0, steps = 0, staleRun = 0;
+let sampled = 0, steps = 0, staleRun = 0, maleStall = 0, skipStreak = 0;
 const maxSteps = POSTS + doneCodes.size + 20;
 while (sampled < POSTS && steps++ < maxSteps && !hitLimit()) {
   await page.waitForURL(/\/(p|reel)\//, { timeout: 20000 }).catch(() => {});
   const code = page.url().match(/\/(?:p|reel)\/([^/?]+)/)?.[1];
   if (!code) { console.log('could not read post code, stopping'); break; }
   if (doneCodes.has(code)) {
+    skipStreak++;
     console.log(`skip ${code} (already captured)`);
+    if (skipStreak >= STALE_POSTS) { console.log('looping the same posts, stopping'); break; }
     if (!(await nextPost())) { console.log('no next post, stopping'); break; }
     continue;
   }
+  skipStreak = 0;
   await page.waitForTimeout(2500);
   for (let w = 0; w < 20 && !media.has(code); w++) await sleep(500);
   const node = media.get(code);
-  if (!node) { console.log(`post ${code}: media id not found, skipping`); }
+  if (!node) {
+    console.log(`post ${code}: media id not found, skipping`);
+    staleRun++;
+    if (staleRun >= STALE_POSTS) { console.log(`no usable posts in the last ${STALE_POSTS}, stopping`); break; }
+  }
   else {
+    const malesBefore = uniqueMales();
     const capturedAt = new Date().toISOString();
     await page.screenshot({ path: `${outDir}/screenshots/${String(postRows.length + 1).padStart(2, '0')}-${code}.png` });
     const { users, reported } = await scrollComments(String(node.pk));
@@ -273,8 +281,10 @@ while (sampled < POSTS && steps++ < maxSteps && !hitLimit()) {
     const peopleGoal = TARGET ? `/${TARGET}` : '';
     const recentNote = DAYS ? ` | ${recent}/${seenComments.size} within ${DAYS}d` : '';
     console.log(`[${postRows.length}] ${code}: ${seen.size} commenters${recentNote} | male ${counts.male}, female ${counts.female}, unknown ${counts.unknown} | male ${row.male_pct_of_known}% of known | page total ${pageUnique.size}${peopleGoal}${maleGoal}`);
-    staleRun = DAYS && recent === 0 ? staleRun + 1 : 0;
-    if (DAYS && staleRun >= STALE_POSTS) { console.log(`no comments within ${DAYS} days on the last ${STALE_POSTS} posts, stopping`); break; }
+    staleRun = recent === 0 ? staleRun + 1 : 0;
+    maleStall = uniqueMales() <= malesBefore ? maleStall + 1 : 0;
+    if (staleRun >= STALE_POSTS) { console.log(`no comments on the last ${STALE_POSTS} posts, stopping`); break; }
+    if (TARGET_MALE && maleStall >= STALE_POSTS) { console.log(`no new male commenters on the last ${STALE_POSTS} posts, stopping`); break; }
   }
   if (sampled < POSTS && !hitLimit()) {
     if (!(await nextPost())) { console.log('no next post, stopping'); break; }
