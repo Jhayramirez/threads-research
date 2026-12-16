@@ -160,6 +160,7 @@ function walkPayload(obj, depth = 0) {
 }
 
 async function onResponse(res) {
+  if (res.status() === 429) note429();
   const url = res.url();
   try {
     const cm = url.match(/\/api\/v1\/media\/(\d+)\/comments/);
@@ -359,19 +360,46 @@ function ingestUsers(users, code, seen) {
   return batch;
 }
 
+let pauseUntil = 0;
+function note429() {
+  pauseUntil = Math.max(pauseUntil, Date.now() + 90_000);
+}
+async function waitIfPaused() {
+  while (!stopping && Date.now() < pauseUntil) {
+    const sec = Math.ceil((pauseUntil - Date.now()) / 1000);
+    last = `Instagram 429, pausing ${sec}s`;
+    console.log(`@${handle}: ${last}`);
+    save();
+    await sleep(Math.min(5000, Math.max(250, pauseUntil - Date.now())));
+  }
+}
+
 // Same open + comment scroll as the Run scraper (ig-stats.mjs).
-// Run keeps one tab, so a navigation abort does not close it. Focus must do the same:
-// Instagram often aborts the first goto while the post is still loading. Do not throw,
-// or the tab closes before Comment is clicked.
+// Tabs still run together, but each post link opens 8s after the previous one.
+// A 429 waits 90s and reloads that same tab instead of closing it.
 async function openPost(view, kind, code) {
   const url = `https://www.instagram.com/${handle}/${kind}/${code}/`;
-  try {
-    await view.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-  } catch (e) {
-    console.log(`@${handle}: ${code} navigation ${e.message} — tab stays open`);
-    if (view.isClosed()) throw e;
+  for (let attempt = 0; attempt < 3 && !stopping; attempt++) {
+    await waitIfPaused();
+    let status = 0;
+    try {
+      const res = await view.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      status = res?.status() || 0;
+    } catch (e) {
+      console.log(`@${handle}: ${code} navigation ${e.message} — tab stays open`);
+      if (view.isClosed()) throw e;
+    }
+    await sleep(2500);
+    const blocked = status === 429 || await view.evaluate(() =>
+      /429|too many requests|please wait a few minutes/i.test(document.body?.innerText || '')
+    ).catch(() => false);
+    if (!blocked) break;
+    note429();
+    last = `${code} got 429, waiting before reload`;
+    console.log(`@${handle}: ${last}`);
+    save();
+    await waitIfPaused();
   }
-  await sleep(3000);
   await view.evaluate(() => {
     document.querySelector('svg[aria-label="Comment"]')?.closest('[role="button"], button, a')?.click();
   }).catch(e => console.log(`@${handle}: ${code} comment click ${e.message}`));
@@ -561,7 +589,8 @@ async function scrapeQueue(label, items) {
     console.log(`@${handle}: ${last}`);
     save();
     const results = await Promise.all(batch.map(async (item, idx) => {
-      if (idx) await sleep(idx * 500);
+      if (idx) await sleep(idx * 8000);
+      await waitIfPaused();
       if (stopped()) return null;
       doneCodes.add(item.code);
       return scrapePost(item);
