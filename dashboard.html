@@ -365,7 +365,7 @@
       <div class="page-head">
         <div>
           <h1>Run scraper</h1>
-          <p class="sub">Up to 10 pages scrape at once, one Brave tab each. The rest wait in line.</p>
+          <p class="sub">Leave the box empty to pull 10 pages from InStatsistic. Or paste pages to scrape locally.</p>
         </div>
       </div>
       <div class="run-grid">
@@ -374,7 +374,7 @@
             <p class="card-title" style="margin:0">Instagram pages</p>
             <span class="muted" id="pageCount" style="font-size:12px"></span>
           </div>
-          <textarea class="input" id="pagesInput" placeholder="One per line: handle, @handle or profile URL" oninput="countPages()"></textarea>
+          <textarea class="input" id="pagesInput" placeholder="Empty = pull 10 from InStatsistic. Or paste handles / URLs, one per line." oninput="countPages()"></textarea>
           <div class="row" style="margin-top:8px">
             <select class="input" id="listPicker" style="height:30px;font-size:13px" onchange="loadPageList(this.value)"><option value="">Load a saved list…</option></select>
             <button class="btn sm" onclick="document.getElementById('pagesInput').value = ''; countPages()">Clear</button>
@@ -615,8 +615,7 @@ async function loadPageList(name) {
   toast('Loaded ' + handles.length + ' pages from ' + name);
 }
 async function startBatch() {
-  const body = { pages: $('pagesInput').value, target_male: $('targetMale').value, days: $('days').value, tabs: $('tabs').value };
-  if (!body.pages.trim()) { runMsg('The pages box is empty. Add at least one Instagram page first.', 'error'); return $('pagesInput').focus(); }
+  const body = { pages: $('pagesInput').value, target_male: $('targetMale').value, days: $('days').value, tabs: $('tabs').value, cloud: !$('pagesInput').value.trim() };
   $('startBtn').disabled = true;
   runMsg('Starting…');
   let r;
@@ -629,6 +628,11 @@ async function startBatch() {
   if (r.error) {
     $('startBtn').disabled = false;
     return runMsg(r.error + '\n\nOpen Debug in the menu and press "Copy debug info".', 'error');
+  }
+  if (r.cloud) {
+    runMsg('Pulling 10 pages from InStatsistic, marking them processing, then uploading male leads.');
+    setTimeout(loadBatch, 1500);
+    return;
   }
   const extra = [];
   if (r.skipped) extra.push(num(r.skipped) + ' already done, skipped');

@@ -74,11 +74,13 @@ function pageLists() {
     .map(f => f.slice(0, -4)).map(name => ({ name, count: readList(name).length }));
 }
 
-function startBatch({ pages, tabs, target_male, days }) {
+function startBatch({ pages, tabs, target_male, days, cloud }) {
   const current = readBatch();
   if (current?.status === 'running') return { error: 'A batch is already running. Stop it first.' };
   const handles = [...new Set(String(pages || '').split(/[\s,]+/).map(toHandle).filter(Boolean))];
-  if (!handles.length) return { error: 'Add at least one Instagram page or URL.' };
+  if (cloud || !handles.length) {
+    return startWorker('runner', { tabs: tabs || 10, target_male, days, cloud: true });
+  }
   const skipped = handles.filter(scrapeAlreadyDone).length;
   const resuming = handles.filter(scrapeResume).length;
   return launch('ig-batch.mjs', [...handles,
@@ -111,7 +113,9 @@ const clampNum = (v, min, max, dflt) => String(Math.min(max, Math.max(min, Numbe
 function workerArgs(kind, body) {
   if (kind === 'checker') return ['--min-comments', clampNum(body.min_comments, 0, 1e7, 100), '--days', clampNum(body.days, 0, 3650, 14)];
   if (kind === 'finder') return ['--min-followers', clampNum(body.min_followers, 0, 1e9, 20000), '--min-posts', clampNum(body.min_posts, 0, 1e7, 10)];
-  return ['--tabs', clampNum(body.tabs, 1, 10, 5), '--target-male', clampNum(body.target_male, 1, 1e7, 1500), '--days', clampNum(body.days, 0, 3650, 14)];
+  const args = ['--tabs', clampNum(body.tabs, 1, 10, 5), '--target-male', clampNum(body.target_male, 1, 1e7, 1500), '--days', clampNum(body.days, 0, 3650, 14)];
+  if (kind === 'runner' && body.cloud) args.push('--cloud', '1');
+  return args;
 }
 
 function pipelineState() {
@@ -170,10 +174,11 @@ function clearPipeline({ stage, statuses }) {
   });
 }
 
-function startWorker(kind, body) {
+async function startWorker(kind, body) {
   if (!WORKERS[kind]) return { error: 'Unknown worker.' };
   if (pipelineState()[kind].status === 'running') return { error: `The ${WORKER_LABEL[kind]} is already running.` };
-  return launch(WORKERS[kind].script, workerArgs(kind, body), WORKERS[kind].log);
+  const result = await launch(WORKERS[kind].script, workerArgs(kind, body), WORKERS[kind].log);
+  return body.cloud ? { ...result, cloud: true } : result;
 }
 
 function stopWorker(kind) {
@@ -185,6 +190,8 @@ function stopWorker(kind) {
 }
 
 function stopBatch() {
+  const p = pipelineState();
+  if (p.runner?.cloud && p.runner.status === 'running') return stopWorker('runner');
   const b = readBatch();
   if (b?.status !== 'running') return { error: 'No batch is running.' };
   fs.writeFileSync(path.join(ROOT, 'batch.stop'), '');
@@ -248,7 +255,23 @@ http.createServer(async (req, res) => {
   };
   if (u === '/api/pages') return json(pageSummaries(collect()));
   if (u === '/api/leads') return json(maleLeads(collect()));
-  if (u === '/api/batch' && req.method === 'GET') return json(readBatch());
+  if (u === '/api/batch' && req.method === 'GET') {
+    const p = pipelineState();
+    if (p.runner?.cloud && p.runner.status === 'running') {
+      const items = p.items.filter(i => i.cloud || i.stage === 'queue');
+      return json({
+        status: 'running',
+        cloud: true,
+        tabs: p.runner.tabs,
+        target_male: p.runner.target_male,
+        days: p.runner.days,
+        started_at: p.runner.started_at,
+        message: p.runner.message,
+        items: items.map(it => ({ page: it.page, status: it.status, last: it.last || '' })),
+      });
+    }
+    return json(readBatch());
+  }
   if (u === '/api/batch' && req.method === 'POST') return json(await startBatch(await readBody(req)));
   if (u === '/api/batch/stop' && req.method === 'POST') return json(stopBatch());
   if (u === '/api/pipeline' && req.method === 'GET') return json(pipelineState());
