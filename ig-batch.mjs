@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { toHandle } from './csv.mjs';
-import { markRun, scrapeAlreadyDone, scrapeResume } from './pipeline-store.mjs';
+import { markRun, runStatus, runSummary, scrapeAlreadyDone, scrapeResume, OUTCOMES } from './pipeline-store.mjs';
 
 const argv = process.argv.slice(2);
 const opts = {};
@@ -33,7 +33,7 @@ const batch = {
   target_male: TARGET_MALE,
   days: DAYS,
   items: handles.map(page => {
-    if (scrapeAlreadyDone(page)) return { page, status: 'done', started_at: null, ended_at: null, exit_code: 0, last: 'already done, skipped' };
+    if (scrapeAlreadyDone(page)) return { page, status: runStatus(page), started_at: null, ended_at: null, exit_code: 0, last: `already ${runStatus(page)}, skipped` };
     return { page, status: 'queued', started_at: null, ended_at: null, exit_code: null, last: scrapeResume(page) ? 'will resume' : '' };
   }),
 };
@@ -73,10 +73,13 @@ function run(item) {
     child.on('close', code => {
       children.delete(child);
       log.end();
+      const summary = runSummary(item.page);
       item.exit_code = code;
       item.ended_at = new Date().toISOString();
-      item.status = stopping ? 'stopped' : code === 0 ? 'done' : 'failed';
-      if (item.status !== 'done') markRun(item.page, item.status);
+      item.reason = summary?.reason || '';
+      // A clean exit keeps the scrape's own status (done, private, no_comments, ...).
+      item.status = stopping ? 'stopped' : code !== 0 ? 'failed' : OUTCOMES.includes(summary?.status) ? summary.status : 'done';
+      if (item.status === 'failed' || item.status === 'stopped') markRun(item.page, item.status);
       save();
       console.log(`@${item.page}: ${item.status}${item.last ? ' | ' + item.last : ''}`);
       resolve();

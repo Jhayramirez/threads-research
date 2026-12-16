@@ -48,13 +48,26 @@ function latestSummary(page) {
   catch { return null; }
 }
 
+// Final answers. A page with one of these is never scraped again.
+export const FINAL_STATUSES = ['done', 'no_comments', 'private', 'not_found'];
+// Every status a finished scrape can end with (login_required and no_posts are retried later).
+export const OUTCOMES = [...FINAL_STATUSES, 'no_posts', 'login_required'];
+
+export function runSummary(page) {
+  return latestSummary(page);
+}
+
+export function runStatus(page) {
+  return latestSummary(page)?.status ?? null;
+}
+
 export function scrapeAlreadyDone(page) {
-  return latestSummary(page)?.status === 'done';
+  return FINAL_STATUSES.includes(latestSummary(page)?.status);
 }
 
 export function scrapeResume(page) {
-  const s = latestSummary(page);
-  return Boolean(s && s.status !== 'done');
+  const s = latestSummary(page)?.status;
+  return Boolean(s) && !FINAL_STATUSES.includes(s);
 }
 
 // A killed or crashed scrape leaves its run summary at "running"; mark it so the dashboard shows the truth.

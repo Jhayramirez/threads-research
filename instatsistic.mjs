@@ -1,5 +1,6 @@
 // Talks to 21snaps InStatsistic: claim 10 target pages, upload unique male leads.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { parseCsv } from './csv.mjs';
 import { latestRunDir } from './pipeline-store.mjs';
@@ -25,9 +26,28 @@ export function addPages(pages) {
   return call('/api/instatsistic/pages', { method: 'POST', body: { pages } });
 }
 
+// Names this machine on InStatsistic, so a restarted tool can find the pages it still holds.
+export const WORKER = `threads-research-${os.hostname()}`;
+
+// Pulls up to `limit` pending pages (the server allows up to 50) and marks them processing.
 export function claimPages(limit = 10) {
-  const q = new URLSearchParams({ limit: String(Math.min(10, Math.max(1, limit))) });
+  const q = new URLSearchParams({ limit: String(Math.min(50, Math.max(1, limit))), worker: WORKER });
   return call(`/api/instatsistic/claim?${q}`);
+}
+
+// Pages this machine claimed and has not finished (used on restart).
+export function heldPages() {
+  const q = new URLSearchParams({ worker: WORKER });
+  return call(`/api/instatsistic/held?${q}`);
+}
+
+export function releasePage(page) {
+  return call('/api/instatsistic/release', { method: 'POST', body: { page } });
+}
+
+// Sends finished pages (already scraped locally) and their male leads. Idempotent on the server.
+export function syncItems(items) {
+  return call('/api/instatsistic/sync', { method: 'POST', body: { items } });
 }
 
 export function completePage(page, { status = 'done', leads = [], error = '' } = {}) {
@@ -37,25 +57,39 @@ export function completePage(page, { status = 'done', leads = [], error = '' } =
   });
 }
 
-export function maleLeadsFromRun(page) {
-  const dir = latestRunDir(page);
-  if (!dir) return [];
-  const file = path.join(dir, 'commenters.csv');
-  if (!fs.existsSync(file)) return [];
-  const seen = new Map();
+function addMaleRows(file, seen) {
+  if (!fs.existsSync(file)) return;
   for (const row of parseCsv(fs.readFileSync(file, 'utf8'))) {
     if (row.gender_guess !== 'male' || !row.username) continue;
     const key = String(row.username).toLowerCase();
     const prev = seen.get(key);
     if (!prev || (row.commented_at || '') >= (prev.commented_at || '')) {
       seen.set(key, {
-        username: row.username,
-        name: row.name || '',
-        comment: row.comment || '',
+        username: String(row.username).slice(0, 255),
+        name: String(row.name || '').slice(0, 255),
+        comment: String(row.comment || '').slice(0, 2000),
         commented_at: row.commented_at || '',
         gender: 'male',
       });
     }
+  }
+}
+
+export function maleLeadsFromRun(page) {
+  const dir = latestRunDir(page);
+  if (!dir) return [];
+  const seen = new Map();
+  addMaleRows(path.join(dir, 'commenters.csv'), seen);
+  return [...seen.values()];
+}
+
+// Every past run for this page, not only the latest. Used when pushing leads that were scraped earlier.
+export function maleLeadsFromAllRuns(page) {
+  const root = path.join('ig-output', page);
+  if (!fs.existsSync(root)) return [];
+  const seen = new Map();
+  for (const run of fs.readdirSync(root).sort()) {
+    addMaleRows(path.join(root, run, 'commenters.csv'), seen);
   }
   return [...seen.values()];
 }

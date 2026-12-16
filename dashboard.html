@@ -88,6 +88,14 @@
   .pill.done { background: var(--green-soft); color: var(--green); }
   .pill.failed, .pill.stopped { background: var(--red-soft); color: var(--red); }
   .pill.queued { color: var(--faint); }
+  .pill.private, .pill.no_comments, .pill.not_found, .pill.no_posts { background: var(--surface-2); color: var(--muted); }
+  .pill.login_required, .pill.stalled { background: var(--red-soft); color: var(--red); }
+  .progress-note { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .sync-box { margin-top: 10px; display: grid; gap: 6px; }
+  .sync-box .btn { width: 100%; justify-content: center; }
+  .sync-box small { font-size: 12px; color: var(--muted); line-height: 1.4; }
+  .sync-box small.error { color: var(--red); }
+  .sync-box small.ok { color: var(--green); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
   .dot.on { background: var(--green); box-shadow: 0 0 0 4px var(--green-soft); animation: pulse 1.6s infinite; }
   @keyframes pulse { 50% { box-shadow: 0 0 0 7px transparent; } }
@@ -111,7 +119,7 @@
   .settings .input { width: 100%; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   .between { justify-content: space-between; }
-  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--border); border-block: 1px solid var(--border); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 1px; background: var(--border); border-block: 1px solid var(--border); }
   .stats div { background: var(--surface); padding: 14px 16px; }
   .stats b { display: block; font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
   .stats span { font-size: 12px; color: var(--muted); }
@@ -209,6 +217,12 @@
       <b><i class="dot" id="runDot"></i><span id="runState">Idle</span></b>
       <small id="runDetail">No batch running</small>
     </a>
+    <div class="sync-box">
+      <button class="btn sm js-sync" id="syncBtn" onclick="syncFinished()">Send finished pages to InStatsistic</button>
+      <button class="btn sm primary js-sync-leads" id="syncLeadsBtn" onclick="syncLeads()">Push scraped male leads</button>
+      <small id="syncMsg">Pages button marks finished pages done. Leads button sends the male usernames already scraped here.</small>
+      <small id="syncLeadsMsg"></small>
+    </div>
   </aside>
 
   <main class="content">
@@ -300,7 +314,7 @@
           <div class="row between"><p class="card-title" style="margin:0">2. Scraper</p><span id="runnerPill"></span></div>
           <div class="muted worker-msg" id="runnerMsg">Not running</div>
           <div class="settings">
-            <div class="field"><label for="rnTabs">Tabs at once</label><input class="input" type="number" id="rnTabs" value="5" min="1" max="10"></div>
+            <div class="field"><label for="rnTabs">Tabs at once</label><input class="input" type="number" id="rnTabs" value="5" min="1" max="20"></div>
             <div class="field"><label for="rnTarget">Male target / page</label><input class="input" type="number" id="rnTarget" value="1500" min="1"></div>
             <div class="field"><label for="rnDays">Comment age (days)</label><input class="input" type="number" id="rnDays" value="14" min="0"></div>
           </div>
@@ -365,7 +379,12 @@
       <div class="page-head">
         <div>
           <h1>Run scraper</h1>
-          <p class="sub">Leave the box empty to pull 10 pages from InStatsistic. Or paste pages to scrape locally.</p>
+          <p class="sub" id="runSub">Leave the box empty to pull 15 pages from InStatsistic. Or paste pages to scrape locally.</p>
+          <div class="row" style="margin-top:12px">
+            <button class="btn js-sync" onclick="syncFinished()">Push previously scraped pages</button>
+            <button class="btn primary js-sync-leads" onclick="syncLeads()">Push previously scraped male leads</button>
+          </div>
+          <small class="muted" id="runSyncMsg"></small>
         </div>
       </div>
       <div class="run-grid">
@@ -374,7 +393,7 @@
             <p class="card-title" style="margin:0">Instagram pages</p>
             <span class="muted" id="pageCount" style="font-size:12px"></span>
           </div>
-          <textarea class="input" id="pagesInput" placeholder="Empty = pull 10 from InStatsistic. Or paste handles / URLs, one per line." oninput="countPages()"></textarea>
+          <textarea class="input" id="pagesInput" placeholder="Empty = pull 15 from InStatsistic. Or paste handles / URLs, one per line." oninput="countPages()"></textarea>
           <div class="row" style="margin-top:8px">
             <select class="input" id="listPicker" style="height:30px;font-size:13px" onchange="loadPageList(this.value)"><option value="">Load a saved list…</option></select>
             <button class="btn sm" onclick="document.getElementById('pagesInput').value = ''; countPages()">Clear</button>
@@ -382,8 +401,9 @@
           <div class="settings">
             <div class="field"><label for="targetMale">Male target / page</label><input class="input" type="number" id="targetMale" value="1500" min="1"></div>
             <div class="field"><label for="days">Comment age (days)</label><input class="input" type="number" id="days" value="14" min="0"></div>
-            <div class="field"><label for="tabs">Tabs at once</label><input class="input" type="number" id="tabs" value="10" min="1" max="10"></div>
+            <div class="field"><label for="tabs">Tabs at once</label><input class="input" type="number" id="tabs" value="15" min="1" max="20" oninput="onTabsChange(this.value)"></div>
           </div>
+          <p class="progress-note" id="tabsHint">Empty box: pulls <b id="tabsCount">15</b> pages from InStatsistic at a time, one Brave tab each. Change it here when you want a different number.</p>
           <div class="row">
             <button class="btn primary" id="startBtn" onclick="startBatch()">
               <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>Start</button>
@@ -403,7 +423,7 @@
           </div>
           <div class="stats" id="batchStats" hidden></div>
           <div class="scroll" id="batchTable" hidden>
-            <table class="table responsive"><thead><tr><th>Page</th><th>Status</th><th>Latest</th></tr></thead><tbody id="batchBody"></tbody></table>
+            <table class="table responsive"><thead><tr><th>Page</th><th>Status</th><th>Now</th><th>Males</th><th>Posts</th><th>No comment</th><th>Latest</th></tr></thead><tbody id="batchBody"></tbody></table>
           </div>
         </div>
       </div>
@@ -493,6 +513,8 @@ function route() {
   window.scrollTo(0, 0);
 }
 window.addEventListener('hashchange', route);
+const savedTabs = localStorage.getItem('tabsAtOnce');
+if (savedTabs) { $('tabs').value = savedTabs; onTabsChange(savedTabs); }
 
 // Leads
 async function loadLeads() {
@@ -630,7 +652,7 @@ async function startBatch() {
     return runMsg(r.error + '\n\nOpen Debug in the menu and press "Copy debug info".', 'error');
   }
   if (r.cloud) {
-    runMsg('Pulling 10 pages from InStatsistic, marking them processing, then uploading male leads.');
+    runMsg('Pulling ' + body.tabs + ' pages from InStatsistic, marking them processing, then uploading male leads. If the tool stops, the next start picks them up again.');
     setTimeout(loadBatch, 1500);
     return;
   }
@@ -654,30 +676,101 @@ async function loadBatch() {
   $('startBtn').disabled = running;
   $('stopBtn').disabled = !running;
 
-  const counts = { done: 0, running: 0, queued: 0, failed: 0, stopped: 0 };
-  for (const it of (b && b.items) || []) counts[it.status] = (counts[it.status] || 0) + 1;
+  const FINISHED = ['done', 'no_comments', 'private', 'not_found'];
+  const counts = { running: 0, queued: 0, finished: 0, private: 0, failed: 0, stopped: 0 };
+  const sums = { males: 0, no_comment: 0 };
+  for (const it of (b && b.items) || []) {
+    const p = it.progress || {};
+    if (it.status === 'queued') counts.queued++;
+    else if (it.status === 'running') counts.running++;
+    else if (FINISHED.includes(it.status)) counts.finished++;
+    else if (it.status === 'failed' || it.status === 'stopped' || it.status === 'login_required') counts.failed++;
+    if (it.status === 'private' || p.status === 'private') counts.private++;
+    sums.males += p.males || 0;
+    sums.no_comment += p.no_comment || 0;
+  }
   const total = b ? b.items.length : 0;
 
   $('runDot').className = 'dot' + (running ? ' on' : '');
   $('runState').textContent = running ? 'Running' : 'Idle';
-  $('runDetail').textContent = running ? counts.done + ' / ' + total + ' pages done' : (b ? 'Last batch ' + b.status : 'No batch running');
+  $('runDetail').textContent = running ? counts.finished + ' / ' + total + ' pages finished' : (b ? 'Last batch ' + b.status : 'No batch running');
 
   if (!b) return;
   $('batchPill').innerHTML = '<span class="pill ' + esc(b.status) + '">' + esc(b.status) + '</span>';
-  $('batchInfo').textContent = total + ' pages · ' + b.tabs + ' tabs · ' + num(b.target_male) + ' male target · last ' + (b.days || 'all') + ' days · started ' + ago(b.started_at);
+  $('batchInfo').textContent = total + ' pages · ' + b.tabs + ' tabs · ' + num(b.target_male) + ' male target · last ' + (b.days || 'all') + ' days · started ' + ago(b.started_at) + (b.message ? ' · ' + b.message : '');
   $('batchStats').hidden = false;
   $('batchTable').hidden = false;
   $('batchStats').innerHTML =
     '<div><b>' + counts.running + '</b><span>Running</span></div>' +
-    '<div><b>' + counts.done + '</b><span>Done</span></div>' +
     '<div><b>' + counts.queued + '</b><span>Waiting</span></div>' +
-    '<div><b>' + (counts.failed + counts.stopped) + '</b><span>Failed / stopped</span></div>';
-  const order = { running: 0, failed: 1, done: 2, stopped: 3, queued: 4 };
+    '<div><b>' + counts.finished + '</b><span>Finished</span></div>' +
+    '<div><b>' + num(sums.males) + '</b><span>Male leads</span></div>' +
+    '<div><b>' + num(sums.no_comment) + '</b><span>No comment visible</span></div>' +
+    '<div><b>' + counts.private + '</b><span>Private</span></div>' +
+    '<div><b>' + counts.failed + '</b><span>Failed / stopped</span></div>';
+  const order = { running: 0, failed: 1, login_required: 1, stopped: 2, done: 3, queued: 4 };
   const items = [...b.items].sort((x, y) => (order[x.status] ?? 9) - (order[y.status] ?? 9));
-  $('batchBody').innerHTML = items.map(it =>
-    '<tr><td><a class="user" href="#/leads/' + encodeURIComponent(it.page) + '">@' + esc(it.page) + '</a></td>' +
-    '<td class="side"><span class="pill ' + esc(it.status) + '">' + esc(it.status === 'queued' ? 'waiting' : it.status) + '</span></td>' +
-    '<td class="full"><div class="clip" title="' + esc(it.last) + '">' + (esc(it.last) || '<span class="faint">–</span>') + '</div></td></tr>').join('');
+  const label = s => esc(String(s || '').replace(/_/g, ' '));
+  $('batchBody').innerHTML = items.map(it => {
+    const p = it.progress || {};
+    const status = p.stalled ? 'stalled' : it.status;
+    const now = p.status === 'running' && p.phase ? p.phase + (p.current_post ? ' · ' + p.current_post : '') : (p.reason || '');
+    const dash = v => (v == null || v === '' ? '<span class="faint">–</span>' : num(v));
+    return '<tr><td><a class="user" href="#/leads/' + encodeURIComponent(it.page) + '">@' + esc(it.page) + '</a></td>' +
+      '<td class="side"><span class="pill ' + esc(status) + '">' + label(status === 'queued' ? 'waiting' : status) + '</span></td>' +
+      '<td class="full"><div class="clip" title="' + esc(now) + '">' + (now ? esc(now) : '<span class="faint">–</span>') + '</div></td>' +
+      '<td class="side">' + dash(p.males) + '</td>' +
+      '<td class="side">' + dash(p.posts) + '</td>' +
+      '<td class="side">' + dash(p.no_comment) + '</td>' +
+      '<td class="full"><div class="clip" title="' + esc(it.last) + '">' + (esc(it.last) || '<span class="faint">–</span>') + '</div></td></tr>';
+  }).join('');
+}
+
+// Sends the pages already scraped on this computer (done, private, no comments, not found) to 21snaps.
+async function syncFinished() {
+  const buttons = document.querySelectorAll('.js-sync');
+  const msgs = [$('syncMsg'), $('runSyncMsg')];
+  buttons.forEach(b => { b.disabled = true; });
+  const show = (text, kind) => msgs.forEach(m => { m.className = kind || ''; m.textContent = text; });
+  show('Sending finished pages to InStatsistic…');
+  let r;
+  try { r = await getJson('/api/instatsistic/sync-finished', { method: 'POST' }); }
+  catch (e) { r = { error: 'Could not reach the dashboard (' + e.message + ').' }; }
+  buttons.forEach(b => { b.disabled = false; });
+  show(r.error || r.message, r.error ? 'error' : 'ok');
+  if (r.error) toast(r.error);
+}
+
+// Sends every male username already scraped on this computer. Safe to press again: duplicates are skipped.
+async function syncLeads() {
+  const buttons = document.querySelectorAll('.js-sync-leads');
+  const msgs = [$('syncLeadsMsg'), $('runSyncMsg')];
+  buttons.forEach(b => { b.disabled = true; });
+  const show = (text, kind) => msgs.forEach(m => { if (!m) return; m.className = kind || ''; m.textContent = text; });
+  show('Pushing scraped male leads to InStatsistic…');
+  let r;
+  try { r = await getJson('/api/instatsistic/sync-leads', { method: 'POST' }); }
+  catch (e) { r = { error: 'Could not reach the dashboard (' + e.message + ').' }; }
+  buttons.forEach(b => { b.disabled = false; });
+  show(r.error || r.message, r.error ? 'error' : 'ok');
+  if (r.error) toast(r.error);
+  else loadLeadPushCount();
+}
+
+async function loadLeadPushCount() {
+  try {
+    const r = await getJson('/api/instatsistic/sync-leads');
+    const label = 'Push ' + num(r.leads) + ' scraped male leads';
+    document.querySelectorAll('.js-sync-leads').forEach(b => { b.textContent = label; });
+  } catch {}
+}
+
+// The tabs setting is also how many pages an InStatsistic pull takes. Remember it on this computer.
+function onTabsChange(value) {
+  const n = Math.min(20, Math.max(1, parseInt(value, 10) || 1));
+  localStorage.setItem('tabsAtOnce', String(n));
+  $('tabsCount').textContent = n;
+  $('runSub').textContent = 'Leave the box empty to pull ' + n + ' pages from InStatsistic. Or paste pages to scrape locally.';
 }
 
 // Queue
@@ -884,6 +977,7 @@ async function copyDebug() {
 
 route();
 loadBatch();
+loadLeadPushCount();
 loadListPicker();
 getJson('/api/leads').then(l => { state.leads = l; updateCounts(); });
 getJson('/api/pages').then(p => { state.pages = p; updateCounts(); });

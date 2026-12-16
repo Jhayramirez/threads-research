@@ -5,8 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
 import { parseCsv, uniqueUsernames, toHandle } from './csv.mjs';
-import { load as loadPipeline, update as updatePipeline, findItem, now, alive, scrapeAlreadyDone, scrapeResume } from './pipeline-store.mjs';
+import { load as loadPipeline, update as updatePipeline, findItem, now, alive, scrapeAlreadyDone, scrapeResume, runSummary, FINAL_STATUSES, OUTCOMES } from './pipeline-store.mjs';
+// Same meaning as in ig-queue.mjs: the page has an outcome, not queued or running.
+const TERMINAL_STATES = [...OUTCOMES, 'failed', 'stopped'];
 import { nicheSummaries, handlesForNiches, NICHES } from './niches.mjs';
+import { syncItems, maleLeadsFromAllRuns, INSTATISTIC_URL } from './instatsistic.mjs';
 
 const ROOT = 'ig-output';
 const PORT = 4545;
@@ -74,17 +77,146 @@ function pageLists() {
     .map(f => f.slice(0, -4)).map(name => ({ name, count: readList(name).length }));
 }
 
+// What the Run page shows for one page: live counts from its latest run summary.
+function pageProgress(page) {
+  const s = runSummary(page);
+  if (!s) return null;
+  const last = Date.parse(s.updated_at || s.captured_at || '') || 0;
+  return {
+    status: s.status,
+    phase: s.phase || '',
+    current_post: s.current_post || '',
+    posts: s.posts_sampled || 0,
+    no_comment: s.posts_no_comment || 0,
+    males: s.male || 0,
+    comments: s.unique_commenters || 0,
+    target_male: s.target_male || null,
+    target_reached: s.target_reached ?? null,
+    stalled: s.status === 'running' && Date.now() - last > 3 * 60 * 1000,
+    reason: s.reason || '',
+  };
+}
+
+function scrapedPages() {
+  if (!fs.existsSync(ROOT)) return [];
+  return fs.readdirSync(ROOT).filter(handle => {
+    const dir = path.join(ROOT, handle);
+    return fs.statSync(dir).isDirectory() && handle !== 'archive' && handle !== 'exported' && handle !== 'tabs';
+  });
+}
+
+// Pages finished on this machine (done, private, no comments, not found) and their male leads.
+function finishedRuns() {
+  const out = [];
+  for (const handle of scrapedPages()) {
+    const s = runSummary(handle);
+    if (!FINAL_STATUSES.includes(s?.status)) continue;
+    out.push({ page: handle, status: s.status, leads: maleLeadsFromAllRuns(handle) });
+  }
+  return out;
+}
+
+// Male usernames from every past scrape on this computer. A page still running is left alone.
+function scrapedLeadRuns() {
+  const out = [];
+  for (const handle of scrapedPages()) {
+    const s = runSummary(handle);
+    if (s?.status === 'running') continue;
+    const leads = maleLeadsFromAllRuns(handle);
+    if (!leads.length) continue;
+    out.push({ page: handle, status: FINAL_STATUSES.includes(s?.status) ? s.status : 'done', leads });
+  }
+  return out;
+}
+
+function scrapedLeadCounts() {
+  const runs = scrapedLeadRuns();
+  return { pages: runs.length, leads: runs.reduce((n, r) => n + r.leads.length, 0) };
+}
+
+async function sendRuns(runs) {
+  const chunks = [];
+  let cur = [], curLeads = 0;
+  for (const r of runs) {
+    if (cur.length && (cur.length >= 20 || curLeads + r.leads.length > 1000)) { chunks.push(cur); cur = []; curLeads = 0; }
+    cur.push(r);
+    curLeads += r.leads.length;
+  }
+  if (cur.length) chunks.push(cur);
+
+  const totals = { pages_created: 0, pages_updated: 0, leads_added: 0, duplicates_skipped: 0, invalid: 0 };
+  try {
+    for (const chunk of chunks) {
+      const res = await syncItems(chunk.map(r => ({ page: r.page, status: r.status, leads: r.leads })));
+      for (const k of Object.keys(totals)) totals[k] += res[k] || 0;
+    }
+  } catch (e) {
+    return { error: `Sync stopped: ${e.message}. Created ${totals.pages_created} and updated ${totals.pages_updated} page(s) before the error.`, pages: runs.length, ...totals };
+  }
+  return { ok: true, pages: runs.length, ...totals };
+}
+
+async function syncFinished() {
+  const runs = finishedRuns();
+  if (!runs.length) return { ok: true, message: 'Nothing finished to sync yet.', pages: 0, leads_added: 0 };
+  const sent = await sendRuns(runs);
+  if (sent.error) return sent;
+  return { ...sent, message: `Synced ${runs.length} finished page(s) to InStatsistic. ${sent.pages_created} new, ${sent.pages_updated} existing, ${sent.leads_added} new male lead(s).` };
+}
+
+async function syncLeads() {
+  const runs = scrapedLeadRuns();
+  const leadCount = runs.reduce((n, r) => n + r.leads.length, 0);
+  if (!leadCount) return { ok: true, message: 'No scraped male leads on this computer yet.', pages: 0, leads: 0, leads_added: 0 };
+  const sent = await sendRuns(runs);
+  if (sent.error) return { ...sent, leads: leadCount };
+  return {
+    ...sent,
+    leads: leadCount,
+    message: `Pushed ${leadCount} male lead(s) from ${runs.length} page(s). ${sent.leads_added} new, ${sent.duplicates_skipped} already in InStatsistic.`,
+  };
+}
+
+// The Run page's view: a local batch if one is running, else the InStatsistic queue run, else the last local batch.
+function batchView() {
+  const withProgress = items => items.map(it => ({ ...it, progress: pageProgress(it.page) }));
+  const local = readBatch();
+  if (local?.status === 'running') return { ...local, items: withProgress(local.items) };
+
+  const p = pipelineState();
+  const r = p.runner;
+  if (r?.cloud && r.started_at) {
+    const since = Date.parse(r.started_at);
+    // Unfinished pages stay listed across restarts; finished ones show only if claimed in this run.
+    const rows = p.items
+      .filter(i => i.cloud && (!TERMINAL_STATES.includes(i.status) || (i.claimed_at && Date.parse(i.claimed_at) >= since)))
+      .slice(-300)
+      .map(it => ({ page: it.page, status: it.status, last: it.last || it.reason || '' }));
+    return {
+      status: r.status === 'running' ? 'running' : 'stopped',
+      cloud: true,
+      tabs: r.tabs,
+      target_male: r.target_male,
+      days: r.days,
+      started_at: r.started_at,
+      message: r.message || '',
+      items: withProgress(rows),
+    };
+  }
+  return local ? { ...local, items: withProgress(local.items) } : null;
+}
+
 function startBatch({ pages, tabs, target_male, days, cloud }) {
   const current = readBatch();
   if (current?.status === 'running') return { error: 'A batch is already running. Stop it first.' };
   const handles = [...new Set(String(pages || '').split(/[\s,]+/).map(toHandle).filter(Boolean))];
   if (cloud || !handles.length) {
-    return startWorker('runner', { tabs: tabs || 10, target_male, days, cloud: true });
+    return startWorker('runner', { tabs: tabs || 15, target_male, days, cloud: true });
   }
   const skipped = handles.filter(scrapeAlreadyDone).length;
   const resuming = handles.filter(scrapeResume).length;
   return launch('ig-batch.mjs', [...handles,
-    '--tabs', String(Math.min(10, Math.max(1, Number(tabs) || 10))),
+    '--tabs', String(Math.min(20, Math.max(1, Number(tabs) || 10))),
     '--target-male', String(Math.max(1, Number(target_male) || 1500)),
     '--days', String(Math.max(0, Number(days) || 0))], 'logs/ig-batch.log', { pages: handles, skipped, resuming });
 }
@@ -113,7 +245,7 @@ const clampNum = (v, min, max, dflt) => String(Math.min(max, Math.max(min, Numbe
 function workerArgs(kind, body) {
   if (kind === 'checker') return ['--min-comments', clampNum(body.min_comments, 0, 1e7, 100), '--days', clampNum(body.days, 0, 3650, 14)];
   if (kind === 'finder') return ['--min-followers', clampNum(body.min_followers, 0, 1e9, 20000), '--min-posts', clampNum(body.min_posts, 0, 1e7, 10)];
-  const args = ['--tabs', clampNum(body.tabs, 1, 10, 5), '--target-male', clampNum(body.target_male, 1, 1e7, 1500), '--days', clampNum(body.days, 0, 3650, 14)];
+  const args = ['--tabs', clampNum(body.tabs, 1, 20, 15), '--target-male', clampNum(body.target_male, 1, 1e7, 1500), '--days', clampNum(body.days, 0, 3650, 14)];
   if (kind === 'runner' && body.cloud) args.push('--cloud', '1');
   return args;
 }
@@ -255,23 +387,10 @@ http.createServer(async (req, res) => {
   };
   if (u === '/api/pages') return json(pageSummaries(collect()));
   if (u === '/api/leads') return json(maleLeads(collect()));
-  if (u === '/api/batch' && req.method === 'GET') {
-    const p = pipelineState();
-    if (p.runner?.cloud && p.runner.status === 'running') {
-      const items = p.items.filter(i => i.cloud || i.stage === 'queue');
-      return json({
-        status: 'running',
-        cloud: true,
-        tabs: p.runner.tabs,
-        target_male: p.runner.target_male,
-        days: p.runner.days,
-        started_at: p.runner.started_at,
-        message: p.runner.message,
-        items: items.map(it => ({ page: it.page, status: it.status, last: it.last || '' })),
-      });
-    }
-    return json(readBatch());
-  }
+  if (u === '/api/batch' && req.method === 'GET') return json(batchView());
+  if (u === '/api/instatsistic/sync-finished' && req.method === 'POST') return json(await syncFinished());
+  if (u === '/api/instatsistic/sync-leads' && req.method === 'GET') return json(scrapedLeadCounts());
+  if (u === '/api/instatsistic/sync-leads' && req.method === 'POST') return json(await syncLeads());
   if (u === '/api/batch' && req.method === 'POST') return json(await startBatch(await readBody(req)));
   if (u === '/api/batch/stop' && req.method === 'POST') return json(stopBatch());
   if (u === '/api/pipeline' && req.method === 'GET') return json(pipelineState());
