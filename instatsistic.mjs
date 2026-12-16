@@ -11,9 +11,7 @@ async function call(pathname, { method = 'GET', body } = {}) {
   const payload = body ? JSON.stringify(body) : undefined;
   const res = await fetch(`${INSTATISTIC_URL}${pathname}`, {
     method,
-    headers: payload
-      ? { 'Content-Type': 'application/json', Accept: 'application/json', 'Content-Length': String(Buffer.byteLength(payload)) }
-      : { Accept: 'application/json' },
+    headers: payload ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
     body: payload,
   });
   const text = await res.text();
@@ -51,6 +49,11 @@ export function releasePage(page) {
 // Sends finished pages (already scraped locally) and their male leads. Idempotent on the server.
 export function syncItems(items) {
   return call('/api/instatsistic/sync', { method: 'POST', body: { items } });
+}
+
+// One page, up to 5000 male leads. Safe to repeat.
+export function bulkLeads(page, status, leads) {
+  return call('/api/instatsistic/leads/bulk', { method: 'POST', body: { page, status, leads } });
 }
 
 export function completePage(page, { status = 'done', leads = [], error = '' } = {}) {
