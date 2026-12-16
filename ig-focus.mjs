@@ -360,25 +360,21 @@ function ingestUsers(users, code, seen) {
 }
 
 // Same open + comment scroll as the Run scraper (ig-stats.mjs).
-// sleep() is used instead of page.waitForTimeout so a mid-load navigation cannot kill the tab.
+// Run keeps one tab, so a navigation abort does not close it. Focus must do the same:
+// Instagram often aborts the first goto while the post is still loading. Do not throw,
+// or the tab closes before Comment is clicked.
 async function openPost(view, kind, code) {
   const url = `https://www.instagram.com/${handle}/${kind}/${code}/`;
-  let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      await view.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      lastErr = null;
-      break;
-    } catch (e) {
-      lastErr = e;
-      await sleep(1500);
-    }
+  try {
+    await view.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  } catch (e) {
+    console.log(`@${handle}: ${code} navigation ${e.message} — tab stays open`);
+    if (view.isClosed()) throw e;
   }
-  if (lastErr) throw lastErr;
-  await sleep(2500);
+  await sleep(3000);
   await view.evaluate(() => {
     document.querySelector('svg[aria-label="Comment"]')?.closest('[role="button"], button, a')?.click();
-  }).catch(() => {});
+  }).catch(e => console.log(`@${handle}: ${code} comment click ${e.message}`));
   await sleep(2000);
 }
 
