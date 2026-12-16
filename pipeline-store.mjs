@@ -34,13 +34,34 @@ export const alive = pid => {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 };
 
+export function latestRunDir(page) {
+  const root = `ig-output/${page}`;
+  if (!fs.existsSync(root)) return null;
+  const runs = fs.readdirSync(root).filter(r => fs.existsSync(path.join(root, r, 'summary.json'))).sort();
+  return runs.length ? path.join(root, runs.at(-1)) : null;
+}
+
+function latestSummary(page) {
+  const dir = latestRunDir(page);
+  if (!dir) return null;
+  try { return JSON.parse(fs.readFileSync(path.join(dir, 'summary.json'), 'utf8')); }
+  catch { return null; }
+}
+
+export function scrapeAlreadyDone(page) {
+  return latestSummary(page)?.status === 'done';
+}
+
+export function scrapeResume(page) {
+  const s = latestSummary(page);
+  return Boolean(s && s.status !== 'done');
+}
+
 // A killed or crashed scrape leaves its run summary at "running"; mark it so the dashboard shows the truth.
 export function markRun(page, status) {
-  const root = `ig-output/${page}`;
-  if (!fs.existsSync(root)) return;
-  const runs = fs.readdirSync(root).filter(r => fs.existsSync(path.join(root, r, 'summary.json'))).sort();
-  if (!runs.length) return;
-  const file = path.join(root, runs.at(-1), 'summary.json');
+  const dir = latestRunDir(page);
+  if (!dir) return;
+  const file = path.join(dir, 'summary.json');
   const s = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (s.status === 'running') fs.writeFileSync(file, JSON.stringify({ ...s, status }, null, 2));
 }

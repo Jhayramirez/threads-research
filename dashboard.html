@@ -630,7 +630,10 @@ async function startBatch() {
     $('startBtn').disabled = false;
     return runMsg(r.error + '\n\nOpen Debug in the menu and press "Copy debug info".', 'error');
   }
-  runMsg('Started ' + r.pages.length + ' page(s). Brave tabs open a few seconds apart.');
+  const extra = [];
+  if (r.skipped) extra.push(num(r.skipped) + ' already done, skipped');
+  if (r.resuming) extra.push(num(r.resuming) + ' resuming');
+  runMsg('Started ' + r.pages.length + ' page(s)' + (extra.length ? ' (' + extra.join(', ') + ')' : '') + '. Brave tabs open a few seconds apart.');
   setTimeout(loadBatch, 1500);
 }
 async function stopBatch() {

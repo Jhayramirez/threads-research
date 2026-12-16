@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import { toHandle } from './csv.mjs';
-import { markRun } from './pipeline-store.mjs';
+import { markRun, scrapeAlreadyDone, scrapeResume } from './pipeline-store.mjs';
 
 const argv = process.argv.slice(2);
 const opts = {};
@@ -32,7 +32,10 @@ const batch = {
   tabs: TABS,
   target_male: TARGET_MALE,
   days: DAYS,
-  items: handles.map(page => ({ page, status: 'queued', started_at: null, ended_at: null, exit_code: null, last: '' })),
+  items: handles.map(page => {
+    if (scrapeAlreadyDone(page)) return { page, status: 'done', started_at: null, ended_at: null, exit_code: 0, last: 'already done, skipped' };
+    return { page, status: 'queued', started_at: null, ended_at: null, exit_code: null, last: scrapeResume(page) ? 'will resume' : '' };
+  }),
 };
 const save = () => fs.writeFileSync(STATUS, JSON.stringify(batch, null, 2));
 save();
@@ -57,6 +60,7 @@ function run(item) {
     const log = fs.createWriteStream(`logs/ig/${item.page}.log`, { flags: 'a' });
     const args = ['ig-stats.mjs', item.page, '--target-male', String(TARGET_MALE), '--max-comments', '2000'];
     if (DAYS) args.push('--days', String(DAYS));
+    if (scrapeResume(item.page)) args.push('--resume');
     const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     children.add(child);
     const onData = buf => {
@@ -80,8 +84,10 @@ function run(item) {
   });
 }
 
-console.log(`Batch: ${handles.length} pages, ${TABS} tabs, target ${TARGET_MALE} males, last ${DAYS || 'all'} days`);
-const queue = [...batch.items];
+const skipped = batch.items.filter(i => i.status === 'done').length;
+const resuming = batch.items.filter(i => i.status === 'queued' && i.last === 'will resume').length;
+console.log(`Batch: ${handles.length} pages, ${TABS} tabs, target ${TARGET_MALE} males, last ${DAYS || 'all'} days, skip ${skipped} done, resume ${resuming}`);
+const queue = batch.items.filter(i => i.status === 'queued');
 await Promise.all(Array.from({ length: Math.min(TABS, queue.length) }, async (_, slot) => {
   // Stagger tab starts so Instagram doesn't see 10 profile loads in the same second.
   await new Promise(r => setTimeout(r, slot * 4000));

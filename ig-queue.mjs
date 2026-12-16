@@ -4,7 +4,7 @@
 //   Runs until ig-output/runner.stop appears.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import { load, update, now, findItem, markRun } from './pipeline-store.mjs';
+import { load, update, now, findItem, markRun, scrapeResume } from './pipeline-store.mjs';
 
 const argv = process.argv.slice(2);
 const opts = {};
@@ -33,11 +33,10 @@ const setRunner = patch => update(s => { Object.assign(s.runner, patch); });
 const children = new Map();
 
 function start(page) {
-  const resume = update(s => {
+  const resume = scrapeResume(page);
+  update(s => {
     const it = findItem(s, page);
-    const again = (it.attempts || 0) > 0;
-    Object.assign(it, { status: 'running', attempts: (it.attempts || 0) + 1, started_at: now(), ended_at: null, exit_code: null, last: '' });
-    return again && fs.existsSync(`ig-output/${page}`);
+    Object.assign(it, { status: 'running', attempts: (it.attempts || 0) + 1, started_at: now(), ended_at: null, exit_code: null, last: resume ? 'resuming' : '' });
   });
   const args = ['ig-stats.mjs', page, '--target-male', String(TARGET_MALE), '--max-comments', '2000'];
   if (DAYS) args.push('--days', String(DAYS));

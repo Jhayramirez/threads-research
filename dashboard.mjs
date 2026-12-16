@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, execSync } from 'node:child_process';
 import { parseCsv, uniqueUsernames, toHandle } from './csv.mjs';
-import { load as loadPipeline, update as updatePipeline, findItem, now, alive } from './pipeline-store.mjs';
+import { load as loadPipeline, update as updatePipeline, findItem, now, alive, scrapeAlreadyDone, scrapeResume } from './pipeline-store.mjs';
 import { nicheSummaries, handlesForNiches, NICHES } from './niches.mjs';
 
 const ROOT = 'ig-output';
@@ -79,10 +79,12 @@ function startBatch({ pages, tabs, target_male, days }) {
   if (current?.status === 'running') return { error: 'A batch is already running. Stop it first.' };
   const handles = [...new Set(String(pages || '').split(/[\s,]+/).map(toHandle).filter(Boolean))];
   if (!handles.length) return { error: 'Add at least one Instagram page or URL.' };
+  const skipped = handles.filter(scrapeAlreadyDone).length;
+  const resuming = handles.filter(scrapeResume).length;
   return launch('ig-batch.mjs', [...handles,
     '--tabs', String(Math.min(10, Math.max(1, Number(tabs) || 10))),
     '--target-male', String(Math.max(1, Number(target_male) || 1500)),
-    '--days', String(Math.max(0, Number(days) || 0))], 'logs/ig-batch.log', { pages: handles });
+    '--days', String(Math.max(0, Number(days) || 0))], 'logs/ig-batch.log', { pages: handles, skipped, resuming });
 }
 
 // Starts a background script that outlives the dashboard; reports it if it dies in the first 3 seconds.
