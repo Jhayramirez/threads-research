@@ -92,7 +92,11 @@ function stopFocus() {
   if (f?.status !== 'running') return { error: 'Focus is not running.' };
   fs.mkdirSync(ROOT, { recursive: true });
   fs.writeFileSync(path.join(ROOT, 'focus.stop'), '');
-  if (process.platform !== 'win32') { try { process.kill(f.pid, 'SIGTERM'); } catch {} }
+  if (process.platform === 'win32') {
+    try { execSync(`taskkill /PID ${f.pid} /T /F`, { stdio: 'ignore' }); } catch {}
+  } else {
+    try { process.kill(f.pid, 'SIGTERM'); } catch {}
+  }
   return { ok: true };
 }
 

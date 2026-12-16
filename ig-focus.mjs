@@ -242,7 +242,7 @@ async function collectGrid(kind) {
   let stale = 0;
   let oldRun = 0;
   const started = Date.now();
-  while (!stopping && seen.length < MAX_GRID && stale < 8 && Date.now() - started < 90_000) {
+  while (!stopping && !fs.existsSync(STOP_FILE) && seen.length < MAX_GRID && stale < 8 && Date.now() - started < 90_000) {
     const before = seen.length;
     const hrefs = await page.evaluate(() =>
       [...document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')].map(a => a.getAttribute('href') || '')
@@ -502,21 +502,9 @@ async function scrapePost({ kind, code }) {
   save();
   try {
     view.on('response', onResponse);
-    const urls = [
-      `https://www.instagram.com/${handle}/${kind}/${code}/`,
-      `https://www.instagram.com/${kind}/${code}/`,
-    ];
-    let opened = false;
-    for (const url of urls) {
-      try {
-        await view.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-        opened = true;
-        break;
-      } catch (e) {
-        last = `${code}: ${e.message}`;
-      }
-    }
-    if (!opened) throw new Error('could not open post');
+    const postUrl = `https://www.instagram.com/${kind}/${code}/`;
+    console.log(`@${handle}: open ${postUrl}`);
+    await view.goto(postUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
     await view.waitForSelector('article, main, svg[aria-label="Comment"]', { timeout: 15000 }).catch(() => {});
     await sleep(2500);
     const node = media.get(code) || gridNode;
@@ -588,33 +576,35 @@ async function withProfile(fn) {
 
 async function scrapeQueue(label, items) {
   const queue = queueFrom(items);
-  last = `${label}: ${queue.length} links in last ${DAYS} days, ${Math.min(TABS, Math.max(queue.length, 0))} at a time`;
+  last = `${label}: ${queue.length} unique links in last ${DAYS} days (batches of ${TABS})`;
   console.log(`@${handle}: ${last}`);
   save();
   if (!queue.length) return;
   let oldStreak = 0;
-  async function worker(delay) {
-    if (delay) await sleep(delay);
-    while (!stopped()) {
-      const item = queue.shift();
-      if (!item) return;
+  for (let i = 0; i < queue.length && !stopped(); i += TABS) {
+    const batch = queue.slice(i, i + TABS);
+    const batchNo = Math.floor(i / TABS) + 1;
+    const totalBatches = Math.ceil(queue.length / TABS);
+    last = `${label} batch ${batchNo}/${totalBatches}: ${batch.map(b => b.code).join(', ')}`;
+    console.log(`@${handle}: ${last}`);
+    save();
+    const results = await Promise.all(batch.map(async (item, idx) => {
+      if (idx) await sleep(idx * 500);
+      if (stopped()) return null;
       doneCodes.add(item.code);
-      const result = await scrapePost(item);
-      if (result === 'old') {
-        oldStreak++;
-        if (oldStreak >= 6) {
-          last = `${label}: hit ${DAYS}-day wall, done with this grid`;
-          console.log(`@${handle}: ${last}`);
-          queue.length = 0;
-          return;
-        }
-      } else {
-        oldStreak = 0;
-      }
+      return scrapePost(item);
+    }));
+    for (const r of results) {
+      if (r === 'old') oldStreak++;
+      else if (r !== null) oldStreak = 0;
+    }
+    if (oldStreak >= 6) {
+      last = `${label}: hit ${DAYS}-day wall, moving on`;
+      console.log(`@${handle}: ${last}`);
+      save();
+      break;
     }
   }
-  const n = Math.min(TABS, queue.length);
-  await Promise.all(Array.from({ length: n }, (_, i) => worker(i * 800)));
 }
 
 async function main() {
