@@ -7,10 +7,25 @@ const DIR = 'ig-output/tabs';
 const DEVTOOLS = 'http://127.0.0.1:9222';
 const fileFor = pid => path.join(DIR, `${pid}.json`);
 
+function readTrack() {
+  try { return JSON.parse(fs.readFileSync(fileFor(process.pid), 'utf8')); } catch { return { pid: process.pid, targetIds: [] }; }
+}
+
+function writeTrack(ids, targetId) {
+  fs.mkdirSync(DIR, { recursive: true });
+  const targetIds = [...new Set(ids.filter(Boolean))];
+  fs.writeFileSync(fileFor(process.pid), JSON.stringify({ pid: process.pid, targetId: targetId || targetIds[0] || null, targetIds }));
+}
+
 // One file per scrape process, so parallel scrapes never write the same file.
 export function trackTab(targetId) {
-  fs.mkdirSync(DIR, { recursive: true });
-  fs.writeFileSync(fileFor(process.pid), JSON.stringify({ pid: process.pid, targetId }));
+  const prev = readTrack();
+  const ids = [...(prev.targetIds || []), prev.targetId, targetId];
+  writeTrack(ids, targetId);
+}
+
+export function trackTabs(targetIds) {
+  writeTrack(targetIds);
 }
 
 export function untrackTab() {
@@ -39,8 +54,9 @@ export async function closeOrphanTabs() {
     if (!pid || pid === process.pid || alive(pid)) continue;
     const full = path.join(DIR, name);
     try {
-      const { targetId } = JSON.parse(fs.readFileSync(full, 'utf8'));
-      if (await closeTab(targetId)) closed++;
+      const rec = JSON.parse(fs.readFileSync(full, 'utf8'));
+      const ids = [...new Set([rec.targetId, ...(rec.targetIds || [])].filter(Boolean))];
+      for (const id of ids) if (await closeTab(id)) closed++;
     } catch {}
     fs.rmSync(full, { force: true });
   }

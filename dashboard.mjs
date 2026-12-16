@@ -69,6 +69,33 @@ function readBatch() {
   return b;
 }
 
+const FOCUS_FILE = path.join(ROOT, 'focus.json');
+function readFocus() {
+  if (!fs.existsSync(FOCUS_FILE)) return null;
+  const f = JSON.parse(fs.readFileSync(FOCUS_FILE, 'utf8'));
+  if (f.status === 'running' && !alive(f.pid)) f.status = 'stopped';
+  return f;
+}
+
+async function startFocus(body) {
+  const handle = toHandle(body.page);
+  if (!handle) return { error: 'Enter one Instagram page.' };
+  const cur = readFocus();
+  if (cur?.status === 'running') return { error: `Focus is already running @${cur.page}. Stop it first.` };
+  const tabs = Math.min(15, Math.max(1, Number(body.tabs) || 10));
+  const days = Math.max(1, Number(body.days) || 60);
+  return launch('ig-focus.mjs', [handle, '--tabs', String(tabs), '--days', String(days)], 'logs/ig-focus.log', { page: handle, tabs, days });
+}
+
+function stopFocus() {
+  const f = readFocus();
+  if (f?.status !== 'running') return { error: 'Focus is not running.' };
+  fs.mkdirSync(ROOT, { recursive: true });
+  fs.writeFileSync(path.join(ROOT, 'focus.stop'), '');
+  if (process.platform !== 'win32') { try { process.kill(f.pid, 'SIGTERM'); } catch {} }
+  return { ok: true };
+}
+
 const LISTS_DIR = 'page-lists';
 const readList = name => [...new Set(fs.readFileSync(path.join(LISTS_DIR, name + '.txt'), 'utf8').split(/\r?\n/).map(toHandle).filter(Boolean))];
 function pageLists() {
@@ -467,6 +494,9 @@ async function debugInfo() {
   lines.push('', '--- logs/ig-checker.log (last 20) ---', tail('logs/ig-checker.log', 20));
   lines.push('', '--- logs/ig-queue.log (last 20) ---', tail('logs/ig-queue.log', 20));
   lines.push('', '--- logs/ig-finder.log (last 20) ---', tail('logs/ig-finder.log', 20));
+  const focus = readFocus();
+  lines.push('', '--- focus.json ---', focus ? JSON.stringify(focus, null, 1) : '(no focus run yet)');
+  lines.push('', '--- logs/ig-focus.log (last 20) ---', tail('logs/ig-focus.log', 20));
   for (const it of (b?.items || []).filter(it => it.status !== 'queued').slice(0, 10)) {
     lines.push('', `--- logs/ig/${it.page}.log (last 12) ---`, tail(`logs/ig/${it.page}.log`, 12));
   }
@@ -496,6 +526,9 @@ http.createServer(async (req, res) => {
   if (u === '/api/instatsistic/sync-leads' && req.method === 'POST') return json(await syncLeads());
   if (u === '/api/batch' && req.method === 'POST') return json(await startBatch(await readBody(req)));
   if (u === '/api/batch/stop' && req.method === 'POST') return json(stopBatch());
+  if (u === '/api/focus' && req.method === 'GET') return json(readFocus() || { status: 'idle' });
+  if (u === '/api/focus' && req.method === 'POST') return json(await startFocus(await readBody(req)));
+  if (u === '/api/focus/stop' && req.method === 'POST') return json(stopFocus());
   if (u === '/api/pipeline' && req.method === 'GET') return json(pipelineState());
   if (u === '/api/pipeline/add' && req.method === 'POST') return json(addToPipeline(await readBody(req)));
   if (u === '/api/pipeline/item' && req.method === 'POST') return json(pipelineItem(await readBody(req)));

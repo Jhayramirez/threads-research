@@ -206,6 +206,9 @@
       <a href="#/queue" data-route="queue">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
         <span>Queue</span><em class="count" id="navQueue"></em></a>
+      <a href="#/focus" data-route="focus">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        <span>Focus</span></a>
       <a href="#/run" data-route="run">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
         <span>Run</span></a>
@@ -375,6 +378,47 @@
     </section>
 
     <!-- Run -->
+    <section id="view-focus" hidden>
+      <div class="page-head">
+        <div>
+          <h1>Focus</h1>
+          <p class="sub">One Instagram page. Scroll Posts, open 10 at a time. Then Reels the same way. Last 2 months. Male usernames go to 21snaps as they show up.</p>
+        </div>
+      </div>
+      <div class="run-grid">
+        <div class="card card-pad">
+          <p class="card-title">Instagram page</p>
+          <input class="input" id="focusPage" placeholder="username or instagram.com/…" style="margin-top:8px" onkeydown="if(event.key==='Enter')startFocus()">
+          <div class="settings">
+            <div class="field"><label for="focusDays">Last N days</label><input class="input" type="number" id="focusDays" value="60" min="1"></div>
+            <div class="field"><label for="focusTabs">Posts at once</label><input class="input" type="number" id="focusTabs" value="10" min="1" max="15"></div>
+          </div>
+          <p class="progress-note">1. Scroll the Posts grid, collect every permalink, open 10 at a time. 2. When that grid is done, click the Reels tab, collect those permalinks, open 10 at a time. Skips anything older than the day limit. Male leads POST to 21snaps while comments load.</p>
+          <div class="row">
+            <button class="btn primary" id="focusStartBtn" onclick="startFocus()">
+              <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>Start</button>
+            <button class="btn danger" id="focusStopBtn" onclick="stopFocus()">
+              <svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>Stop</button>
+          </div>
+          <div id="focusMsg" hidden></div>
+        </div>
+        <div class="card">
+          <div class="card-pad row between" style="padding-bottom:16px">
+            <div>
+              <p class="card-title">Progress</p>
+              <div class="muted" id="focusInfo" style="font-size:13px">No Focus run yet.</div>
+            </div>
+            <span id="focusPill"></span>
+          </div>
+          <div class="stats" id="focusStats" hidden></div>
+          <div class="card-pad" id="focusNow" hidden>
+            <div class="muted" style="font-size:13px" id="focusLast"></div>
+            <div class="muted" style="font-size:13px;margin-top:6px" id="focusCurrent"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section id="view-run" hidden>
       <div class="page-head">
         <div>
@@ -498,7 +542,7 @@ async function getJson(url, opts) {
 // Routing
 function route() {
   const [, view = 'leads', arg = ''] = location.hash.split('/');
-  const views = ['leads', 'pages', 'queue', 'run', 'debug'];
+  const views = ['leads', 'pages', 'queue', 'focus', 'run', 'debug'];
   const name = views.includes(view) ? view : 'leads';
   for (const v of views) $('view-' + v).hidden = v !== name;
   document.querySelectorAll('.nav a').forEach(a => a.classList.toggle('active', a.dataset.route === name));
@@ -509,6 +553,7 @@ function route() {
   }
   if (name === 'pages') loadPages();
   if (name === 'queue') { loadNiches(); loadQueue(); }
+  if (name === 'focus') loadFocus();
   if (name === 'debug') loadDebug();
   window.scrollTo(0, 0);
 }
@@ -636,6 +681,65 @@ async function loadPageList(name) {
   countPages();
   toast('Loaded ' + handles.length + ' pages from ' + name);
 }
+function focusMsg(text, kind) {
+  const el = $('focusMsg');
+  el.hidden = !text;
+  el.className = 'alert ' + (kind || '');
+  el.textContent = text || '';
+}
+async function startFocus() {
+  const body = { page: $('focusPage').value, days: $('focusDays').value, tabs: $('focusTabs').value };
+  $('focusStartBtn').disabled = true;
+  focusMsg('Starting…');
+  let r;
+  try {
+    r = await getJson('/api/focus', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch (e) {
+    $('focusStartBtn').disabled = false;
+    return focusMsg('Could not reach the dashboard (' + e.message + '). Is it still running?', 'error');
+  }
+  if (r.error) {
+    $('focusStartBtn').disabled = false;
+    return focusMsg(r.error, 'error');
+  }
+  focusMsg('Focus started on @' + r.page + '. Posts + Reels, last ' + r.days + ' days, ' + r.tabs + ' tabs. Male usernames POST to 21snaps as they come in.', 'ok');
+  setTimeout(loadFocus, 1500);
+}
+async function stopFocus() {
+  if (!confirm('Stop this Focus run? Leads already pushed stay on 21snaps.')) return;
+  const r = await getJson('/api/focus/stop', { method: 'POST' });
+  focusMsg(r.error || 'Stopping…', r.error ? 'error' : 'ok');
+  setTimeout(loadFocus, 1500);
+}
+async function loadFocus() {
+  let f;
+  try { f = await getJson('/api/focus'); } catch { return; }
+  const running = f && f.status === 'running';
+  $('focusStartBtn').disabled = running;
+  $('focusStopBtn').disabled = !running;
+  if (!f || f.status === 'idle') {
+    $('focusPill').innerHTML = '';
+    $('focusStats').hidden = true;
+    $('focusNow').hidden = true;
+    $('focusInfo').textContent = 'No Focus run yet.';
+    return;
+  }
+  if (f.page && !$('focusPage').value) $('focusPage').value = f.page;
+  $('focusPill').innerHTML = '<span class="pill ' + esc(f.status) + '">' + esc(f.status) + '</span>';
+  $('focusInfo').textContent = '@' + (f.page || '') + ' · ' + (f.tabs || 10) + ' tabs · last ' + (f.days || 60) + ' days · started ' + ago(f.started_at);
+  $('focusStats').hidden = false;
+  $('focusNow').hidden = false;
+  $('focusStats').innerHTML =
+    '<div><b>' + num(f.posts_found) + '</b><span>Posts found</span></div>' +
+    '<div><b>' + num(f.reels_found) + '</b><span>Reels found</span></div>' +
+    '<div><b>' + num(f.posts_done) + '</b><span>Opened</span></div>' +
+    '<div><b>' + num(f.males) + '</b><span>Male usernames</span></div>' +
+    '<div><b>' + num(f.pushed) + '</b><span>Pushed to 21snaps</span></div>';
+  $('focusLast').textContent = f.last || '';
+  const cur = (f.current || []).filter(Boolean);
+  $('focusCurrent').textContent = cur.length ? 'Open now: ' + cur.map(c => c).join(', ') : '';
+}
+
 async function startBatch() {
   const body = { pages: $('pagesInput').value, target_male: $('targetMale').value, days: $('days').value, tabs: $('tabs').value, cloud: !$('pagesInput').value.trim() };
   $('startBtn').disabled = true;
@@ -984,11 +1088,13 @@ async function copyDebug() {
 
 route();
 loadBatch();
+loadFocus();
 loadLeadPushCount();
 loadListPicker();
 getJson('/api/leads').then(l => { state.leads = l; updateCounts(); });
 getJson('/api/pages').then(p => { state.pages = p; updateCounts(); });
 setInterval(loadBatch, 3000);
+setInterval(loadFocus, 3000);
 setInterval(() => { if (!$('view-queue').hidden) loadQueue(); }, 3000);
 getJson('/api/pipeline').then(p => { state.pipeline = p; renderWorkers(); }).catch(() => {});
 loadNiches();
