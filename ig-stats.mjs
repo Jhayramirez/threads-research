@@ -83,7 +83,7 @@ const hitLimit = () => (TARGET_MALE && uniqueMales() >= TARGET_MALE) || (TARGET 
 const media = new Map();
 const comments = new Map();
 const startedAt = new Date().toISOString();
-let browser = null, context = null, page = null, postPage = null, tabId = null, followers = '';
+let browser = null, context = null, page = null, tabId = null, followers = '';
 let phase = 'opening profile', currentPost = '', reason = '';
 let finished = false;
 
@@ -150,7 +150,7 @@ function appendSummaryCsv(s) {
 
 function methods() {
   return {
-    source: `Instagram web, logged-in session, profile grid of @${handle} collected as permalinks, each post opened in a new tab at /p/ or /reel/`,
+    source: `Instagram web, logged-in session, one Brave tab per page: profile grid of @${handle} collected as permalinks, then that same tab opens each /p/ or /reel/ in turn`,
     comments: `Top-level comments only, up to ${MAX_COMMENTS} per post, as served by Instagram. Each comment is stored with username, display name, text, and time.${DAYS ? ` Only comments from the last ${DAYS} days are counted.` : ''}`,
     no_comment: `The profile grid reports each post's comment count. A post with zero comments, comments turned off, or no comments that load is recorded as "${NO_COMMENT}" and not counted.`,
     gender_inference: 'First name from display name, falling back to the alphabetic prefix of the username, matched against the gender-detection-from-name dictionary (en, es, fr, it, de). Unmatched or unisex names are "unknown".',
@@ -176,10 +176,6 @@ async function openTab() {
 }
 
 async function closeMyTab() {
-  if (postPage) {
-    await postPage.close().catch(() => {});
-    postPage = null;
-  }
   if (page) {
     const closed = await page.close().then(() => true).catch(() => false);
     if (!closed && tabId) await closeTab(tabId);
@@ -284,12 +280,7 @@ async function collectPostLinks(want) {
   return seen;
 }
 
-async function attachPage(view) {
-  await view.route('**/*', r => r.request().resourceType() === 'media' ? r.abort() : r.continue());
-  view.on('response', onResponse);
-}
-
-// Scrolls the comment list on a dedicated post tab (permalink), not the profile overlay.
+// Scrolls the comment list on the post permalink in this page's tab.
 async function scrollComments(mediaPk, view) {
   const viewPage = view || page;
   let stale = 0, last = -1;
@@ -355,17 +346,13 @@ async function commentsFromDom(view) {
   });
 }
 
-async function openPostTab(kind, code) {
-  if (postPage) await postPage.close().catch(() => {});
-  postPage = await context.newPage();
-  await attachPage(postPage);
-  await postPage.goto(`https://www.instagram.com/${handle}/${kind}/${code}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await postPage.waitForTimeout(2500);
-  await postPage.evaluate(() => {
+async function openPost(kind, code) {
+  await page.goto(`https://www.instagram.com/${handle}/${kind}/${code}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await page.waitForTimeout(2500);
+  await page.evaluate(() => {
     document.querySelector('svg[aria-label="Comment"]')?.closest('[role="button"], button, a')?.click();
   }).catch(() => {});
-  await postPage.waitForTimeout(2000);
-  return postPage;
+  await page.waitForTimeout(2000);
 }
 
 async function main() {
@@ -438,9 +425,8 @@ async function main() {
     }
 
     phase = `opening ${kind}/${code}`;
-    let view;
     try {
-      view = await openPostTab(kind, code);
+      await openPost(kind, code);
     } catch (e) {
       console.log(`post ${code}: ${e.message}, skipping`);
       staleRun++;
@@ -452,13 +438,13 @@ async function main() {
 
     const malesBefore = uniqueMales();
     const capturedAt = new Date().toISOString();
-    await view.screenshot({ path: `${outDir}/screenshots/${String(postRows.length + 1).padStart(2, '0')}-${code}.png` });
+    await page.screenshot({ path: `${outDir}/screenshots/${String(postRows.length + 1).padStart(2, '0')}-${code}.png` });
 
     let noComment = node.comments_disabled === true || gridCount === 0;
     let users = [], reported = 0;
     if (!noComment) {
       phase = `reading comments on ${code}`;
-      ({ users, reported } = await scrollComments(String(node.pk), view));
+      ({ users, reported } = await scrollComments(String(node.pk), page));
       if (!users.length) noComment = true;
     }
 
@@ -525,8 +511,6 @@ async function main() {
     }
     staleRun = noComment || recent === 0 ? staleRun + 1 : 0;
     maleStall = uniqueMales() <= malesBefore ? maleStall + 1 : 0;
-    await postPage?.close().catch(() => {});
-    postPage = null;
     if (staleRun >= STALE_POSTS) { reason = `no comments on the last ${STALE_POSTS} posts`; console.log(`${reason}, stopping`); break; }
     if (TARGET_MALE && maleStall >= STALE_POSTS) { reason = `no new male commenters on the last ${STALE_POSTS} posts`; console.log(`${reason}, stopping`); break; }
     await jitter(1500, 3000);
