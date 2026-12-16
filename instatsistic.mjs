@@ -8,16 +8,19 @@ import { latestRunDir } from './pipeline-store.mjs';
 export const INSTATISTIC_URL = (process.env.INSTATISTIC_URL || 'https://21snaps.laravel.cloud').replace(/\/+$/, '');
 
 async function call(pathname, { method = 'GET', body } = {}) {
+  const payload = body ? JSON.stringify(body) : undefined;
   const res = await fetch(`${INSTATISTIC_URL}${pathname}`, {
     method,
-    headers: body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-    body: body ? JSON.stringify(body) : undefined,
+    headers: payload
+      ? { 'Content-Type': 'application/json', Accept: 'application/json', 'Content-Length': String(Buffer.byteLength(payload)) }
+      : { Accept: 'application/json' },
+    body: payload,
   });
   const text = await res.text();
   let json = {};
   try { json = text ? JSON.parse(text) : {}; } catch { json = { message: text.slice(0, 200) }; }
   if (!res.ok || json.success === false) {
-    throw new Error(json.message || `InStatsistic ${res.status} ${pathname}`);
+    throw new Error(`${json.message || res.status} (${payload ? payload.length : 0} bytes)`);
   }
   return json;
 }
@@ -68,7 +71,7 @@ function addMaleRows(file, seen) {
         username: String(row.username).slice(0, 255),
         name: String(row.name || '').slice(0, 255),
         comment: String(row.comment || '').slice(0, 2000),
-        commented_at: row.commented_at || '',
+        commented_at: String(row.commented_at || '').slice(0, 32),
         gender: 'male',
       });
     }

@@ -134,15 +134,32 @@ function scrapedLeadCounts() {
   return { pages: runs.length, leads: runs.reduce((n, r) => n + r.leads.length, 0) };
 }
 
-// One page can hold tens of thousands of leads. A single request that big arrives empty
-// ("items field is required"), so each request stays at or under this many leads.
-const SYNC_LEADS_PER_REQUEST = 200;
+// Short, plain fields. A comment with a broken character makes PHP drop the whole request,
+// and Laravel then says "The items field is required."
+const SYNC_LEADS_PER_REQUEST = 40;
+const plain = (value, max) => String(value ?? '').replace(/[\u0000-\u001F\uD800-\uDFFF]/g, '').slice(0, max);
+
+function slimLead(lead) {
+  const username = plain(lead.username, 30);
+  if (!/^[a-z0-9._]{1,30}$/i.test(username)) return null;
+  return {
+    username,
+    name: plain(lead.name, 80),
+    comment: plain(lead.comment, 140),
+    commented_at: plain(lead.commented_at, 32),
+    gender: 'male',
+  };
+}
 
 function packRuns(runs) {
   const pieces = [];
   for (const r of runs) {
-    const leads = r.leads || [];
-    if (leads.length <= SYNC_LEADS_PER_REQUEST) { pieces.push({ page: r.page, status: r.status, leads }); continue; }
+    const leads = [];
+    for (const lead of r.leads || []) {
+      const slim = slimLead(lead);
+      if (slim) leads.push(slim);
+    }
+    if (!leads.length) { pieces.push({ page: r.page, status: r.status, leads: [] }); continue; }
     for (let i = 0; i < leads.length; i += SYNC_LEADS_PER_REQUEST) {
       pieces.push({ page: r.page, status: r.status, leads: leads.slice(i, i + SYNC_LEADS_PER_REQUEST) });
     }
@@ -150,7 +167,7 @@ function packRuns(runs) {
   const chunks = [];
   let cur = [], curLeads = 0;
   for (const piece of pieces) {
-    if (cur.length && (cur.length >= 20 || curLeads + piece.leads.length > SYNC_LEADS_PER_REQUEST)) {
+    if (cur.length && (cur.length >= 10 || curLeads + piece.leads.length > SYNC_LEADS_PER_REQUEST)) {
       chunks.push(cur);
       cur = [];
       curLeads = 0;
@@ -162,17 +179,36 @@ function packRuns(runs) {
   return chunks;
 }
 
+function addTotals(totals, res) {
+  for (const k of Object.keys(totals)) totals[k] += res[k] || 0;
+}
+
+// A rejected batch is cut in half and sent again, down to one lead.
+async function sendChunk(chunk, totals) {
+  try {
+    addTotals(totals, await syncItems(chunk));
+  } catch (e) {
+    if (chunk.length > 1) {
+      const mid = Math.ceil(chunk.length / 2);
+      await sendChunk(chunk.slice(0, mid), totals);
+      await sendChunk(chunk.slice(mid), totals);
+      return;
+    }
+    const item = chunk[0];
+    if (!item || (item.leads?.length || 0) <= 1) throw e;
+    const mid = Math.ceil(item.leads.length / 2);
+    await sendChunk([{ ...item, leads: item.leads.slice(0, mid) }], totals);
+    await sendChunk([{ ...item, leads: item.leads.slice(mid) }], totals);
+  }
+}
+
 async function sendRuns(runs) {
   const chunks = packRuns(runs);
-
   const totals = { pages_created: 0, pages_updated: 0, leads_added: 0, duplicates_skipped: 0, invalid: 0 };
   try {
-    for (const chunk of chunks) {
-      const res = await syncItems(chunk.map(r => ({ page: r.page, status: r.status, leads: r.leads })));
-      for (const k of Object.keys(totals)) totals[k] += res[k] || 0;
-    }
+    for (const chunk of chunks) await sendChunk(chunk, totals);
   } catch (e) {
-    return { error: `Sync stopped: ${e.message}. Saved ${totals.leads_added} new male lead(s) before the error. Press the button again to send the rest. Already-saved usernames are skipped.`, pages: runs.length, ...totals };
+    return { error: `Sync stopped: ${e.message}. Saved ${totals.leads_added} new male lead(s) before the error. Press the button again. Usernames already saved are skipped.`, pages: runs.length, ...totals };
   }
   return { ok: true, pages: runs.length, ...totals };
 }
