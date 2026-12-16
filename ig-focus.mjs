@@ -360,13 +360,26 @@ function ingestUsers(users, code, seen) {
 }
 
 // Same open + comment scroll as the Run scraper (ig-stats.mjs).
+// sleep() is used instead of page.waitForTimeout so a mid-load navigation cannot kill the tab.
 async function openPost(view, kind, code) {
-  await view.goto(`https://www.instagram.com/${handle}/${kind}/${code}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await view.waitForTimeout(2500);
+  const url = `https://www.instagram.com/${handle}/${kind}/${code}/`;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await view.goto(url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+      lastErr = null;
+      break;
+    } catch (e) {
+      lastErr = e;
+      await sleep(1500);
+    }
+  }
+  if (lastErr) throw lastErr;
+  await sleep(2500);
   await view.evaluate(() => {
     document.querySelector('svg[aria-label="Comment"]')?.closest('[role="button"], button, a')?.click();
   }).catch(() => {});
-  await view.waitForTimeout(2000);
+  await sleep(2000);
 }
 
 async function scrollComments(mediaPk, view, onUsers) {
@@ -388,7 +401,7 @@ async function scrollComments(mediaPk, view, onUsers) {
       for (const b of root.querySelectorAll('[role="button"], button, span, a')) {
         if (/view (hidden |more )?comments/i.test(b.textContent.trim())) { (b.closest('[role="button"], button') || b).click(); break; }
       }
-    });
+    }).catch(e => console.log(`@${handle}: scroll ${mediaPk} ${e.message}`));
     await jitter(1500, 2800);
   }
   const buf = comments.get(mediaPk) ?? { users: [], reported: 0 };
@@ -476,11 +489,6 @@ async function scrapePost({ kind, code }) {
     await openPost(view, kind, code);
     for (let w = 0; w < 20 && !media.has(code); w++) await sleep(500);
     const node = media.get(code) || gridNode || { pk: code, user: { username: handle } };
-    if (tooOld(node)) {
-      postRows.push({ post_url: `https://www.instagram.com/${kind}/${code}/`, status: 'too_old', captured_at: now() });
-      last = `${code} older than ${DAYS} days`;
-      return 'old';
-    }
     last = `scrolling comments on ${kind}/${code}`;
     save();
     const seen = new Map();
