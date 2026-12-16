@@ -137,7 +137,8 @@ async function closeAll() {
 }
 
 function rememberMedia(n) {
-  if (!n?.code) return;
+  if (!n || typeof n.code !== 'string' || !/^[A-Za-z0-9_-]{6,20}$/.test(n.code)) return;
+  if (!n.pk && !n.id && !n.taken_at && !n.taken_at_ts) return;
   const taken = Number(n.taken_at || n.taken_at_ts || 0);
   const prev = media.get(n.code);
   if (!prev) {
@@ -382,11 +383,17 @@ async function openComments(view) {
 async function scrollComments(mediaPk, view, onUsers) {
   await openComments(view);
   let stale = 0, lastN = -1, ticks = 0;
-  while (stale < 8 && ticks < 25 && !stopping) {
+  let domUsers = [];
+  while (stale < 5 && ticks < 25 && !stopping) {
     ticks++;
     const buf = comments.get(mediaPk);
-    const n = buf?.users.length ?? 0;
-    if (n > lastN && onUsers) await onUsers(buf.users.slice(0, MAX_COMMENTS));
+    let currentUsers = buf?.users.length ? buf.users.slice(0, MAX_COMMENTS) : null;
+    if (!currentUsers) {
+      domUsers = (await commentsFromDom(view).catch(() => [])).slice(0, MAX_COMMENTS);
+      currentUsers = domUsers;
+    }
+    const n = currentUsers.length;
+    if (n > lastN && onUsers) await onUsers(currentUsers);
     if (n >= MAX_COMMENTS || (buf && !buf.hasMore && n > 0 && stale >= 2)) break;
     stale = n === lastN ? stale + 1 : 0;
     lastN = n;
@@ -416,7 +423,7 @@ async function scrollComments(mediaPk, view, onUsers) {
   }
   const buf = comments.get(mediaPk) ?? { users: [], reported: 0 };
   if (buf.users.length) return buf.users.slice(0, MAX_COMMENTS);
-  return commentsFromDom(view);
+  return domUsers.length ? domUsers : commentsFromDom(view);
 }
 
 let pushLock = Promise.resolve();
@@ -469,8 +476,12 @@ function tooOld(node) {
   return t > 0 && t < cutoffSec;
 }
 
+const openedCodes = new Set();
+
 async function scrapePost({ kind, code }) {
   if (stopping || fs.existsSync(STOP_FILE)) return;
+  if (openedCodes.has(code)) return;
+  openedCodes.add(code);
   const gridNode = media.get(code);
   if (tooOld(gridNode)) {
     postRows.push({ post_url: `https://www.instagram.com/${kind}/${code}/`, status: 'too_old', captured_at: now() });
