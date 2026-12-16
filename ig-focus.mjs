@@ -358,9 +358,32 @@ function ingestUsers(users, code, seen) {
   return batch;
 }
 
+async function openComments(view) {
+  await view.evaluate(() => {
+    const click = el => {
+      const t = el?.closest('a, button, [role="button"], [role="link"]') || el;
+      t?.click();
+    };
+    const svg = document.querySelector('svg[aria-label="Comment"], svg[aria-label="View comments"], svg[aria-label="Comments"]');
+    if (svg) { click(svg); return 'svg'; }
+    for (const el of document.querySelectorAll('a, button, span, div')) {
+      const t = (el.textContent || '').trim();
+      if (/^[\d,.]+[KMB]?\s+comments?$/i.test(t) || /^View all comments$/i.test(t)) {
+        click(el);
+        return t;
+      }
+    }
+    return '';
+  }).catch(() => {});
+  await sleep(2500);
+  await view.waitForFunction(() => /Reply/i.test(document.body?.innerText || ''), { timeout: 8000 }).catch(() => {});
+}
+
 async function scrollComments(mediaPk, view, onUsers) {
-  let stale = 0, lastN = -1;
-  while (stale < 4 && !stopping) {
+  await openComments(view);
+  let stale = 0, lastN = -1, ticks = 0;
+  while (stale < 8 && ticks < 25 && !stopping) {
+    ticks++;
     const buf = comments.get(mediaPk);
     const n = buf?.users.length ?? 0;
     if (n > lastN && onUsers) await onUsers(buf.users.slice(0, MAX_COMMENTS));
@@ -368,17 +391,28 @@ async function scrollComments(mediaPk, view, onUsers) {
     stale = n === lastN ? stale + 1 : 0;
     lastN = n;
     await view.evaluate(() => {
-      const root = document.querySelector('[role="dialog"]') || document;
-      const list = [...root.querySelectorAll('ul, div')].find(e =>
-        e.scrollHeight > e.clientHeight + 20 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
+      const textOf = el => (el.textContent || '').trim();
+      const root = document.querySelector('[role="dialog"]') || document.querySelector('article') || document;
+      const lists = [...root.querySelectorAll('ul, div')].filter(e => {
+        try {
+          const st = getComputedStyle(e);
+          return e.scrollHeight > e.clientHeight + 40 && /(auto|scroll)/.test(st.overflowY);
+        } catch {
+          return false;
+        }
+      });
+      const list = lists.sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
       if (list) list.scrollTop = list.scrollHeight;
-      else window.scrollTo(0, document.body.scrollHeight);
-      root.querySelector('svg[aria-label="Load more comments"]')?.closest('[role="button"], button')?.click();
+      window.scrollTo(0, document.body.scrollHeight);
+      document.querySelector('svg[aria-label="Load more comments"]')?.closest('button, [role="button"]')?.click();
       for (const b of root.querySelectorAll('[role="button"], button, span, a')) {
-        if (/view (hidden |more )?comments/i.test(b.textContent.trim())) { (b.closest('[role="button"], button') || b).click(); break; }
+        if (/view (hidden |more )?comments/i.test(textOf(b))) {
+          (b.closest('[role="button"], button') || b).click();
+          break;
+        }
       }
-    });
-    await jitter(1200, 2200);
+    }).catch(() => {});
+    await jitter(1500, 2400);
   }
   const buf = comments.get(mediaPk) ?? { users: [], reported: 0 };
   if (buf.users.length) return buf.users.slice(0, MAX_COMMENTS);
@@ -423,8 +457,15 @@ async function pushMales(rows) {
   return job;
 }
 
+function takenAtSec(node) {
+  let t = Number(node?.taken_at || node?.taken_at_ts || 0);
+  if (t > 1e12) t = Math.floor(t / 1000);
+  if (t < 1e9) return 0;
+  return t;
+}
+
 function tooOld(node) {
-  const t = Number(node?.taken_at || 0);
+  const t = takenAtSec(node);
   return t > 0 && t < cutoffSec;
 }
 
@@ -446,23 +487,35 @@ async function scrapePost({ kind, code }) {
   const view = await context.newPage();
   const tabId = await rememberTab(view);
   current.push(code);
+  last = `opening ${kind}/${code}`;
   save();
   try {
-    await view.route('**/*', r => r.request().resourceType() === 'media' ? r.abort() : r.continue());
     view.on('response', onResponse);
-    await view.goto(`https://www.instagram.com/${handle}/${kind}/${code}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    const urls = [
+      `https://www.instagram.com/${handle}/${kind}/${code}/`,
+      `https://www.instagram.com/${kind}/${code}/`,
+    ];
+    let opened = false;
+    for (const url of urls) {
+      try {
+        await view.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+        opened = true;
+        break;
+      } catch (e) {
+        last = `${code}: ${e.message}`;
+      }
+    }
+    if (!opened) throw new Error('could not open post');
+    await view.waitForSelector('article, main, svg[aria-label="Comment"]', { timeout: 15000 }).catch(() => {});
     await sleep(2500);
-    await view.evaluate(() => {
-      document.querySelector('svg[aria-label="Comment"]')?.closest('[role="button"], button, a')?.click();
-    }).catch(() => {});
-    await sleep(2000);
-    for (let w = 0; w < 12 && !media.has(code); w++) await sleep(400);
     const node = media.get(code) || gridNode;
     if (tooOld(node)) {
       postRows.push({ post_url: `https://www.instagram.com/${kind}/${code}/`, status: 'too_old', captured_at: now() });
       last = `${code} older than ${DAYS} days`;
       return 'old';
     }
+    last = `scrolling comments on ${kind}/${code}`;
+    save();
     const seen = new Map();
     const flush = async users => {
       const batch = ingestUsers(users, code, seen);
@@ -529,7 +582,8 @@ async function scrapeQueue(label, items) {
   save();
   if (!queue.length) return;
   let oldStreak = 0;
-  async function worker() {
+  async function worker(delay) {
+    if (delay) await sleep(delay);
     while (!stopped()) {
       const item = queue.shift();
       if (!item) return;
@@ -548,7 +602,8 @@ async function scrapeQueue(label, items) {
       }
     }
   }
-  await Promise.all(Array.from({ length: Math.min(TABS, queue.length) }, () => worker()));
+  const n = Math.min(TABS, queue.length);
+  await Promise.all(Array.from({ length: n }, (_, i) => worker(i * 800)));
 }
 
 async function main() {
