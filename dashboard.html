@@ -733,12 +733,16 @@ async function syncFinished() {
   buttons.forEach(b => { b.disabled = true; });
   const show = (text, kind) => msgs.forEach(m => { m.className = kind || ''; m.textContent = text; });
   show('Sending finished pages to InStatsistic…');
-  let r;
-  try { r = await getJson('/api/instatsistic/sync-finished', { method: 'POST' }); }
-  catch (e) { r = { error: 'Could not reach the dashboard (' + e.message + ').' }; }
+  let r = {};
+  for (;;) {
+    try { r = await getJson('/api/instatsistic/sync-finished', { method: 'POST' }); }
+    catch (e) { r = { error: 'Could not reach the dashboard (' + e.message + ').' }; }
+    show(r.error || r.message, r.error ? 'error' : 'ok');
+    if (r.error || r.done) break;
+  }
   buttons.forEach(b => { b.disabled = false; });
-  show(r.error || r.message, r.error ? 'error' : 'ok');
   if (r.error) toast(r.error);
+  else loadLeadPushCount();
 }
 
 // Sends every male username already scraped on this computer. Safe to press again: duplicates are skipped.

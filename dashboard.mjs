@@ -213,26 +213,23 @@ async function sendRuns(runs) {
   return { ok: true, pages: runs.length, ...totals };
 }
 
-async function syncFinished() {
-  const runs = finishedRuns();
-  if (!runs.length) return { ok: true, message: 'Nothing finished to sync yet.', pages: 0, leads_added: 0 };
-  const sent = await sendRuns(runs);
-  if (sent.error) return sent;
-  return { ...sent, message: `Synced ${runs.length} finished page(s) to InStatsistic. ${sent.pages_created} new, ${sent.pages_updated} existing, ${sent.leads_added} new male lead(s).` };
-}
-
-// The leads button sends one batch per click-loop step, so a few hundred thousand
-// does not sit inside a single request until the browser gives up.
+// The finished-pages button marks every finished target page (done, private, no comments,
+// not found) and uploads its male leads in stepped 2,000-lead batches, just like syncLeads.
 const BULK_LEADS = 2000;
+let finishedPush = null;
 let leadPush = null;
 
-function bulkPieces(runs) {
+function bulkPieces(runs, includeEmpty = false) {
   const pieces = [];
   for (const r of runs) {
     const leads = [];
     for (const lead of r.leads || []) {
       const slim = slimLead(lead);
       if (slim) leads.push(slim);
+    }
+    if (!leads.length) {
+      if (includeEmpty) pieces.push({ page: r.page, status: r.status, leads: [] });
+      continue;
     }
     for (let i = 0; i < leads.length; i += BULK_LEADS) {
       pieces.push({ page: r.page, status: r.status, leads: leads.slice(i, i + BULK_LEADS) });
@@ -241,18 +238,19 @@ function bulkPieces(runs) {
   return pieces;
 }
 
-async function syncLeads() {
-  if (!leadPush) {
-    const runs = scrapedLeadRuns();
-    const pieces = bulkPieces(runs);
+async function stepPush(jobRef, runsFn, includeEmpty, emptyMsg) {
+  let job = jobRef.get();
+  if (!job) {
+    const runs = runsFn();
+    const pieces = bulkPieces(runs, includeEmpty);
     const total = pieces.reduce((n, piece) => n + piece.leads.length, 0);
-    if (!total) return { ok: true, done: true, message: 'No scraped male leads on this computer yet.', leads: 0, leads_added: 0, duplicates_skipped: 0 };
-    leadPush = { pieces, index: 0, total, totals: { leads_added: 0, duplicates_skipped: 0 } };
+    if (!pieces.length) return { ok: true, done: true, message: emptyMsg, pages: 0, leads: 0, leads_added: 0, duplicates_skipped: 0 };
+    job = { pieces, index: 0, pages: runs.length, total, totals: { leads_added: 0, duplicates_skipped: 0 } };
+    jobRef.set(job);
   }
-  const job = leadPush;
   if (job.index >= job.pieces.length) {
-    const done = { ok: true, done: true, leads: job.total, ...job.totals, message: `Finished. ${job.totals.leads_added} new male lead(s), ${job.totals.duplicates_skipped} already in InStatsistic.` };
-    leadPush = null;
+    const done = { ok: true, done: true, pages: job.pages, leads: job.total, ...job.totals, message: `Finished ${job.pages} page(s). ${job.totals.leads_added} new male lead(s), ${job.totals.duplicates_skipped} already in InStatsistic.` };
+    jobRef.set(null);
     return done;
   }
   const piece = job.pieces[job.index];
@@ -263,15 +261,23 @@ async function syncLeads() {
     job.index++;
   } catch (e) {
     const left = job.pieces.length - job.index;
-    return { error: `Batch failed: ${e.message}. ${left} batches left. Press the button again to continue. Already-saved usernames are skipped.`, done: false, leads: job.total, ...job.totals };
+    return { error: `Batch failed: ${e.message}. ${left} batches left. Press the button again to continue. Already-saved usernames are skipped.`, done: false, pages: job.pages, leads: job.total, ...job.totals };
   }
   const left = job.pieces.length - job.index;
   if (!left) {
-    const done = { ok: true, done: true, leads: job.total, ...job.totals, message: `Finished. ${job.totals.leads_added} new male lead(s), ${job.totals.duplicates_skipped} already in InStatsistic.` };
-    leadPush = null;
+    const done = { ok: true, done: true, pages: job.pages, leads: job.total, ...job.totals, message: `Finished ${job.pages} page(s). ${job.totals.leads_added} new male lead(s), ${job.totals.duplicates_skipped} already in InStatsistic.` };
+    jobRef.set(null);
     return done;
   }
-  return { ok: true, done: false, leads: job.total, ...job.totals, message: `Saved ${job.totals.leads_added} new, skipped ${job.totals.duplicates_skipped} duplicates. ${left} batches left.` };
+  return { ok: true, done: false, pages: job.pages, leads: job.total, ...job.totals, message: `Saved ${job.totals.leads_added} new, skipped ${job.totals.duplicates_skipped} duplicates. ${left} batches left.` };
+}
+
+function syncFinished() {
+  return stepPush({ get: () => finishedPush, set: v => { finishedPush = v; } }, finishedRuns, true, 'Nothing finished to sync yet.');
+}
+
+function syncLeads() {
+  return stepPush({ get: () => leadPush, set: v => { leadPush = v; } }, scrapedLeadRuns, false, 'No scraped male leads on this computer yet.');
 }
 
 // The Run page's view: a local batch if one is running, else the InStatsistic queue run, else the last local batch.
