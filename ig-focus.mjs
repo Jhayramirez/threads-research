@@ -20,6 +20,7 @@ const args = Object.fromEntries(process.argv.slice(3).join(' ').split('--').filt
 const TABS = Math.min(15, Math.max(1, Number(args.tabs ?? 10)));
 const DAYS = Number(args.days ?? 60);
 const MAX_COMMENTS = Number(args['max-comments'] ?? 2000);
+const MAX_GRID = 120;
 const cutoffSec = Date.now() / 1000 - DAYS * 86400;
 const STOP_FILE = 'ig-output/focus.stop';
 const STATUS_FILE = 'ig-output/focus.json';
@@ -135,6 +136,28 @@ async function closeAll() {
   untrackTab();
 }
 
+function rememberMedia(n) {
+  if (!n?.code) return;
+  const taken = Number(n.taken_at || n.taken_at_ts || 0);
+  const prev = media.get(n.code);
+  if (!prev) {
+    media.set(n.code, taken ? { ...n, taken_at: taken } : n);
+    return;
+  }
+  if (taken && !Number(prev.taken_at || 0)) media.set(n.code, { ...prev, ...n, taken_at: taken });
+}
+
+function walkPayload(obj, depth = 0) {
+  if (!obj || depth > 14) return;
+  if (Array.isArray(obj)) {
+    for (const x of obj) walkPayload(x, depth + 1);
+    return;
+  }
+  if (typeof obj !== 'object') return;
+  if (obj.code) rememberMedia(obj.media && obj.media.code ? obj.media : obj);
+  for (const v of Object.values(obj)) if (v && typeof v === 'object') walkPayload(v, depth + 1);
+}
+
 async function onResponse(res) {
   const url = res.url();
   try {
@@ -155,24 +178,20 @@ async function onResponse(res) {
       comments.set(cm[1], buf);
       return;
     }
-    if (!url.includes('graphql')) return;
-    const j = await res.json();
-    const d = j?.data ?? {};
-    const nodes = [
-      ...(d.xdt_api__v1__feed__user_timeline_graphql_connection?.edges ?? []).map(e => e.node),
-      ...(d.xdt_api__v1__media__shortcode__web_info?.items ?? []),
-      ...(d.xdt_api__v1__clips__user__connection_v2?.edges ?? []).map(e => e.node?.media || e.node),
-    ];
-    for (const n of nodes) if (n?.code && !media.has(n.code)) media.set(n.code, n);
+    if (!/graphql|\/api\/v1\//.test(url)) return;
+    const j = await res.json().catch(() => null);
+    if (j) walkPayload(j);
   } catch {}
 }
 
 function postFromHref(href, expectKind) {
-  const m = String(href || '').match(/\/(?:([A-Za-z0-9._]+)\/)?(p|reel)\/([^/?#]+)/);
+  const m = String(href || '').match(/\/(?:([A-Za-z0-9._]+)\/)?(p|reels?)\/([^/?#]+)/i);
   if (!m) return null;
-  const owner = (m[1] || handle).toLowerCase();
+  const reserved = new Set(['p', 'reel', 'reels', 'stories', 'reels']);
+  let owner = (m[1] || '').toLowerCase();
+  if (!owner || reserved.has(owner)) owner = handle.toLowerCase();
   if (owner !== handle.toLowerCase()) return null;
-  const kind = m[2];
+  const kind = /^reels?$/i.test(m[2]) ? 'reel' : 'p';
   if (expectKind && kind !== expectKind) return null;
   return { kind, code: m[3] };
 }
@@ -184,34 +203,31 @@ function isReelNode(n) {
 async function openGrid(kind) {
   last = kind === 'reel' ? 'opening Reels tab' : 'opening Posts grid';
   save();
-  await page.goto(`https://www.instagram.com/${handle}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await sleep(2800);
+  const url = kind === 'reel'
+    ? `https://www.instagram.com/${handle}/reels/`
+    : `https://www.instagram.com/${handle}/`;
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await sleep(3000);
   if (kind === 'reel') {
-    const clicked = await page.evaluate(() => {
-      const hrefTab = [...document.querySelectorAll('a[href*="/reels"]')].find(a => {
-        const href = a.getAttribute('href') || '';
-        return /\/reels\/?(\?|$)/.test(href);
-      });
-      if (hrefTab) { hrefTab.click(); return true; }
-      const svg = document.querySelector('svg[aria-label="Reels"], svg[aria-label="Reel"]');
-      const tab = svg?.closest('a, [role="tab"], [role="link"], button');
-      if (tab) { tab.click(); return true; }
-      return false;
-    }).catch(() => false);
-    if (!clicked) {
-      await page.goto(`https://www.instagram.com/${handle}/reels/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    const onReels = /\/reels\/?/.test(page.url());
+    if (!onReels) {
+      await page.evaluate(() => {
+        const hrefTab = [...document.querySelectorAll('a[href*="/reels"]')].find(a => /\/reels\/?(\?|$)/.test(a.getAttribute('href') || ''));
+        if (hrefTab) { hrefTab.click(); return; }
+        const svg = document.querySelector('svg[aria-label="Reels"], svg[aria-label="Reel"]');
+        svg?.closest('a, [role="tab"], [role="link"], button')?.click();
+      }).catch(() => {});
+      await page.waitForURL(/\/reels\/?/, { timeout: 8000 }).catch(() => {});
+      await sleep(2500);
     }
-    await page.waitForURL(/\/reels\/?/, { timeout: 8000 }).catch(() => {});
-    await sleep(2500);
-    await page.waitForSelector('a[href*="/reel/"]', { timeout: 10000 }).catch(() => {});
+    await page.waitForSelector('a[href*="/reel/"]', { timeout: 12000 }).catch(() => {});
   } else {
-    await page.evaluate(() => {
-      const svg = document.querySelector('svg[aria-label="Posts"], svg[aria-label="Posts grid"]');
-      const tab = svg?.closest('a, [role="tab"], [role="link"], button');
-      if (tab) tab.click();
-    }).catch(() => {});
-    await sleep(1200);
-    await page.waitForSelector('a[href*="/p/"], a[href*="/reel/"]', { timeout: 10000 }).catch(() => {});
+    await page.waitForSelector('a[href*="/p/"], a[href*="/reel/"]', { timeout: 12000 }).catch(() => {});
+  }
+  const path = page.url();
+  if (/\/accounts\/login/.test(path)) {
+    last = 'Instagram asked to log in';
+    save();
   }
 }
 
@@ -223,51 +239,64 @@ async function collectGrid(kind) {
   const seen = [];
   const codes = new Set();
   let stale = 0;
-  let oldBatches = 0;
-  const maxStale = kind === 'reel' ? 14 : 10;
-  while (!stopping && stale < maxStale && oldBatches < 3) {
+  let oldRun = 0;
+  const started = Date.now();
+  while (!stopping && seen.length < MAX_GRID && stale < 8 && Date.now() - started < 90_000) {
     const before = seen.length;
-    const newCodes = [];
     const hrefs = await page.evaluate(() =>
       [...document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]')].map(a => a.getAttribute('href') || '')
     );
+    if (before === 0) console.log(`@${handle}: ${kind} grid sample hrefs: ${hrefs.slice(0, 8).join(' | ') || '(none)'}`);
     for (const href of hrefs) {
       const post = postFromHref(href, expectKind);
       if (!post || codes.has(post.code)) continue;
       codes.add(post.code);
       seen.push(post);
-      newCodes.push(post.code);
     }
     for (const [code, n] of media) {
       if (codes.has(code)) continue;
-      const owner = (n.user?.username || '').toLowerCase();
+      const owner = (n.user?.username || n.owner?.username || '').toLowerCase();
       if (owner && owner !== handle.toLowerCase()) continue;
       const reel = isReelNode(n);
       if (kind === 'reel' && !reel) continue;
       if (kind === 'posts' && reel) continue;
       codes.add(code);
       seen.push({ kind: reel ? 'reel' : 'p', code });
-      newCodes.push(code);
     }
-    const datedNew = newCodes.map(c => media.get(c)).filter(n => Number(n?.taken_at || 0) > 0);
-    if (datedNew.length >= 8 && datedNew.every(n => Number(n.taken_at) < cutoffSec)) oldBatches++;
-    else if (seen.length > before) oldBatches = 0;
+    const newest = [...seen].reverse().slice(0, 8);
+    const dated = newest.map(p => Number(media.get(p.code)?.taken_at || 0)).filter(t => t > 0);
+    if (dated.length >= 6 && dated.every(t => t < cutoffSec)) {
+      oldRun++;
+      if (oldRun >= 2) {
+        last = `${kind === 'reel' ? 'Reels' : 'Posts'} grid hit ${DAYS}-day wall (${seen.length} links)`;
+        break;
+      }
+    } else {
+      oldRun = 0;
+    }
     if (seen.length === before) stale++;
     else stale = 0;
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight || document.body.scrollHeight));
-    await jitter(900, 1700);
+    await page.evaluate(() => {
+      const main = document.querySelector('main') || document.scrollingElement || document.body;
+      main.scrollTo(0, main.scrollHeight);
+      window.scrollTo(0, document.documentElement.scrollHeight);
+    });
+    await jitter(800, 1400);
+  }
+  if (!seen.length) {
+    await page.screenshot({ path: `${outDir}/screenshots/grid-${kind}.png` }).catch(() => {});
   }
   last = kind === 'reel'
-    ? `Reels grid: ${seen.length} items`
-    : `Posts grid: ${seen.length} items`;
+    ? `Reels grid: ${seen.length} links`
+    : `Posts grid: ${seen.length} links`;
   console.log(`@${handle}: ${last}`);
   save();
   return seen;
 }
 
 async function commentsFromDom(view) {
-  return view.evaluate(() => {
-    const skip = new Set(['p', 'reel', 'reels', 'stories', 'accounts', 'direct', 'explore', 'legal', 'about', 'popular']);
+  return view.evaluate((owner) => {
+    const skip = new Set(['p', 'reel', 'reels', 'stories', 'accounts', 'direct', 'explore', 'legal', 'about', 'popular', owner]);
     const seen = new Set();
     const users = [];
     for (const a of document.querySelectorAll('a[href^="/"]')) {
@@ -280,7 +309,7 @@ async function commentsFromDom(view) {
       let el = a, block = '';
       for (let i = 0; i < 10 && el; i++) {
         const t = (el.innerText || '').trim();
-        if (t.length > 20 && /\n/.test(t) && /Reply/i.test(t)) { block = t; break; }
+        if (t.length > 8 && /\n/.test(t) && (/Reply/i.test(t) || /\b\d+[smhdw]\b/i.test(t))) { block = t; break; }
         el = el.parentElement;
       }
       if (!block) continue;
@@ -299,7 +328,7 @@ async function commentsFromDom(view) {
       });
     }
     return users;
-  });
+  }, handle.toLowerCase());
 }
 
 function ingestUsers(users, code, seen) {
@@ -309,7 +338,7 @@ function ingestUsers(users, code, seen) {
     if (u.created_at && u.created_at < cutoffSec) continue;
     const username = u.username || '';
     const key = username.toLowerCase();
-    if (!key || seen.has(key)) continue;
+    if (!key || key === handle.toLowerCase() || seen.has(key)) continue;
     const g = guessGender(u.full_name, username);
     seen.set(key, g);
     const row = {
@@ -408,7 +437,7 @@ async function scrapePost({ kind, code }) {
     save();
     return 'old';
   }
-  if (gridNode?.comments_disabled === true || gridNode?.comment_count === 0) {
+  if (gridNode?.comments_disabled === true) {
     postRows.push({ post_url: `https://www.instagram.com/${kind}/${code}/`, status: 'no comment visible', captured_at: now(), grid_comment_count: gridNode?.comment_count ?? 0 });
     save();
     return;
