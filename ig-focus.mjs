@@ -296,8 +296,8 @@ async function collectGrid(kind) {
 }
 
 async function commentsFromDom(view) {
-  return view.evaluate((owner) => {
-    const skip = new Set(['p', 'reel', 'reels', 'stories', 'accounts', 'direct', 'explore', 'legal', 'about', 'popular', owner]);
+  return view.evaluate(() => {
+    const skip = new Set(['p', 'reel', 'reels', 'stories', 'accounts', 'direct', 'explore', 'legal', 'about', 'popular']);
     const seen = new Set();
     const users = [];
     for (const a of document.querySelectorAll('a[href^="/"]')) {
@@ -310,7 +310,7 @@ async function commentsFromDom(view) {
       let el = a, block = '';
       for (let i = 0; i < 10 && el; i++) {
         const t = (el.innerText || '').trim();
-        if (t.length > 8 && /\n/.test(t) && (/Reply/i.test(t) || /\b\d+[smhdw]\b/i.test(t))) { block = t; break; }
+        if (t.length > 20 && /\n/.test(t) && /Reply/i.test(t)) { block = t; break; }
         el = el.parentElement;
       }
       if (!block) continue;
@@ -329,7 +329,7 @@ async function commentsFromDom(view) {
       });
     }
     return users;
-  }, handle.toLowerCase());
+  });
 }
 
 function ingestUsers(users, code, seen) {
@@ -359,71 +359,41 @@ function ingestUsers(users, code, seen) {
   return batch;
 }
 
-async function openComments(view) {
+// Same open + comment scroll as the Run scraper (ig-stats.mjs).
+async function openPost(view, kind, code) {
+  await view.goto(`https://www.instagram.com/${handle}/${kind}/${code}/`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+  await view.waitForTimeout(2500);
   await view.evaluate(() => {
-    const click = el => {
-      const t = el?.closest('a, button, [role="button"], [role="link"]') || el;
-      t?.click();
-    };
-    const svg = document.querySelector('svg[aria-label="Comment"], svg[aria-label="View comments"], svg[aria-label="Comments"]');
-    if (svg) { click(svg); return 'svg'; }
-    for (const el of document.querySelectorAll('a, button, span, div')) {
-      const t = (el.textContent || '').trim();
-      if (/^[\d,.]+[KMB]?\s+comments?$/i.test(t) || /^View all comments$/i.test(t)) {
-        click(el);
-        return t;
-      }
-    }
-    return '';
+    document.querySelector('svg[aria-label="Comment"]')?.closest('[role="button"], button, a')?.click();
   }).catch(() => {});
-  await sleep(2500);
-  await view.waitForFunction(() => /Reply/i.test(document.body?.innerText || ''), { timeout: 8000 }).catch(() => {});
+  await view.waitForTimeout(2000);
 }
 
 async function scrollComments(mediaPk, view, onUsers) {
-  await openComments(view);
-  let stale = 0, lastN = -1, ticks = 0;
-  let domUsers = [];
-  while (stale < 5 && ticks < 25 && !stopping) {
-    ticks++;
+  let stale = 0, lastN = -1;
+  while (stale < 5 && !stopping) {
     const buf = comments.get(mediaPk);
-    let currentUsers = buf?.users.length ? buf.users.slice(0, MAX_COMMENTS) : null;
-    if (!currentUsers) {
-      domUsers = (await commentsFromDom(view).catch(() => [])).slice(0, MAX_COMMENTS);
-      currentUsers = domUsers;
-    }
-    const n = currentUsers.length;
-    if (n > lastN && onUsers) await onUsers(currentUsers);
+    const n = buf?.users.length ?? 0;
+    if (n > lastN && onUsers) await onUsers(buf.users.slice(0, MAX_COMMENTS));
     if (n >= MAX_COMMENTS || (buf && !buf.hasMore && n > 0 && stale >= 2)) break;
     stale = n === lastN ? stale + 1 : 0;
     lastN = n;
     await view.evaluate(() => {
-      const textOf = el => (el.textContent || '').trim();
-      const root = document.querySelector('[role="dialog"]') || document.querySelector('article') || document;
-      const lists = [...root.querySelectorAll('ul, div')].filter(e => {
-        try {
-          const st = getComputedStyle(e);
-          return e.scrollHeight > e.clientHeight + 40 && /(auto|scroll)/.test(st.overflowY);
-        } catch {
-          return false;
-        }
-      });
-      const list = lists.sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+      const root = document.querySelector('[role="dialog"]') || document;
+      const list = [...root.querySelectorAll('ul, div')].find(e =>
+        e.scrollHeight > e.clientHeight + 20 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));
       if (list) list.scrollTop = list.scrollHeight;
-      window.scrollTo(0, document.body.scrollHeight);
-      document.querySelector('svg[aria-label="Load more comments"]')?.closest('button, [role="button"]')?.click();
+      else window.scrollTo(0, document.body.scrollHeight);
+      root.querySelector('svg[aria-label="Load more comments"]')?.closest('[role="button"], button')?.click();
       for (const b of root.querySelectorAll('[role="button"], button, span, a')) {
-        if (/view (hidden |more )?comments/i.test(textOf(b))) {
-          (b.closest('[role="button"], button') || b).click();
-          break;
-        }
+        if (/view (hidden |more )?comments/i.test(b.textContent.trim())) { (b.closest('[role="button"], button') || b).click(); break; }
       }
-    }).catch(() => {});
-    await jitter(1500, 2400);
+    });
+    await jitter(1500, 2800);
   }
   const buf = comments.get(mediaPk) ?? { users: [], reported: 0 };
   if (buf.users.length) return buf.users.slice(0, MAX_COMMENTS);
-  return domUsers.length ? domUsers : commentsFromDom(view);
+  return commentsFromDom(view);
 }
 
 let pushLock = Promise.resolve();
@@ -502,12 +472,10 @@ async function scrapePost({ kind, code }) {
   save();
   try {
     view.on('response', onResponse);
-    const postUrl = `https://www.instagram.com/${kind}/${code}/`;
-    console.log(`@${handle}: open ${postUrl}`);
-    await view.goto(postUrl, { waitUntil: 'domcontentloaded', timeout: 30000 });
-    await view.waitForSelector('article, main, svg[aria-label="Comment"]', { timeout: 15000 }).catch(() => {});
-    await sleep(2500);
-    const node = media.get(code) || gridNode;
+    console.log(`@${handle}: open https://www.instagram.com/${handle}/${kind}/${code}/`);
+    await openPost(view, kind, code);
+    for (let w = 0; w < 20 && !media.has(code); w++) await sleep(500);
+    const node = media.get(code) || gridNode || { pk: code, user: { username: handle } };
     if (tooOld(node)) {
       postRows.push({ post_url: `https://www.instagram.com/${kind}/${code}/`, status: 'too_old', captured_at: now() });
       last = `${code} older than ${DAYS} days`;
