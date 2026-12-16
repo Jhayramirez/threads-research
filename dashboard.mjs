@@ -134,15 +134,36 @@ function scrapedLeadCounts() {
   return { pages: runs.length, leads: runs.reduce((n, r) => n + r.leads.length, 0) };
 }
 
-async function sendRuns(runs) {
+// One page can hold tens of thousands of leads. A single request that big arrives empty
+// ("items field is required"), so each request stays at or under this many leads.
+const SYNC_LEADS_PER_REQUEST = 200;
+
+function packRuns(runs) {
+  const pieces = [];
+  for (const r of runs) {
+    const leads = r.leads || [];
+    if (leads.length <= SYNC_LEADS_PER_REQUEST) { pieces.push({ page: r.page, status: r.status, leads }); continue; }
+    for (let i = 0; i < leads.length; i += SYNC_LEADS_PER_REQUEST) {
+      pieces.push({ page: r.page, status: r.status, leads: leads.slice(i, i + SYNC_LEADS_PER_REQUEST) });
+    }
+  }
   const chunks = [];
   let cur = [], curLeads = 0;
-  for (const r of runs) {
-    if (cur.length && (cur.length >= 20 || curLeads + r.leads.length > 1000)) { chunks.push(cur); cur = []; curLeads = 0; }
-    cur.push(r);
-    curLeads += r.leads.length;
+  for (const piece of pieces) {
+    if (cur.length && (cur.length >= 20 || curLeads + piece.leads.length > SYNC_LEADS_PER_REQUEST)) {
+      chunks.push(cur);
+      cur = [];
+      curLeads = 0;
+    }
+    cur.push(piece);
+    curLeads += piece.leads.length;
   }
   if (cur.length) chunks.push(cur);
+  return chunks;
+}
+
+async function sendRuns(runs) {
+  const chunks = packRuns(runs);
 
   const totals = { pages_created: 0, pages_updated: 0, leads_added: 0, duplicates_skipped: 0, invalid: 0 };
   try {
@@ -151,7 +172,7 @@ async function sendRuns(runs) {
       for (const k of Object.keys(totals)) totals[k] += res[k] || 0;
     }
   } catch (e) {
-    return { error: `Sync stopped: ${e.message}. Created ${totals.pages_created} and updated ${totals.pages_updated} page(s) before the error.`, pages: runs.length, ...totals };
+    return { error: `Sync stopped: ${e.message}. Saved ${totals.leads_added} new male lead(s) before the error. Press the button again to send the rest. Already-saved usernames are skipped.`, pages: runs.length, ...totals };
   }
   return { ok: true, pages: runs.length, ...totals };
 }
