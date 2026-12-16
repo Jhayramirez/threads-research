@@ -18,7 +18,7 @@ async function call(pathname, { method = 'GET', body } = {}) {
   let json = {};
   try { json = text ? JSON.parse(text) : {}; } catch { json = { message: text.slice(0, 200) }; }
   if (!res.ok || json.success === false) {
-    throw new Error(`${json.message || res.status} (${payload ? payload.length : 0} bytes)`);
+    throw new Error(`${res.status} ${json.message || pathname} (${payload ? payload.length : 0} bytes)`);
   }
   return json;
 }
@@ -52,8 +52,15 @@ export function syncItems(items) {
 }
 
 // One page, up to 5000 male leads. Safe to repeat.
-export function bulkLeads(page, status, leads) {
-  return call('/api/instatsistic/leads/bulk', { method: 'POST', body: { page, status, leads } });
+// Until the bulk route is deployed, the same batch goes through the older sync route.
+export async function bulkLeads(page, status, leads) {
+  try {
+    return await call('/api/instatsistic/leads/bulk', { method: 'POST', body: { page, status, leads } });
+  } catch (e) {
+    if (!String(e.message).startsWith('404')) throw e;
+    const res = await syncItems([{ page, status, leads }]);
+    return { leads_added: res.leads_added || 0, duplicates_skipped: res.duplicates_skipped || 0 };
+  }
 }
 
 export function completePage(page, { status = 'done', leads = [], error = '' } = {}) {
